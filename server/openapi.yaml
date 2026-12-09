@@ -1,0 +1,192 @@
+openapi: 3.0.3
+
+info:
+  title: Orders Module API
+  description: |
+    REST API for the orders module. It exposes the product catalogue together
+    with current prices from the price list.
+  version: 1.0.0
+  license:
+    name: UNLICENSED
+
+security: []
+
+servers:
+  - url: /
+    description: Current server
+
+tags:
+  - name: Products
+    description: Product catalogue and prices
+
+paths:
+  /products:
+    get:
+      operationId: findAllProducts
+      summary: List products with prices
+      description: |
+        Returns products together with their price list entries.
+
+        By default only products that can be sold are returned. Set
+        `availableOnly=false` to return every product, including products
+        without a price or stock.
+
+        The default filter keeps only products that:
+
+        - have at least one price in the price list (`gbpMinor` or `eurMinor`
+          is not null), and
+        - have `inStock` greater than or equal to 1, or have
+          `allowSellingWhenOutOfStock` set to `true`.
+
+        Results are ordered by product name. Each product's `prices` property is
+        `null` when the price list has no value for either currency.
+      tags:
+        - Products
+      parameters:
+        - name: availableOnly
+          in: query
+          required: false
+          description: |
+            When `true` (the default), only products that have at least one
+            price and can be sold (in stock or allowed to be sold while out of
+            stock) are returned. When `false`, all products are returned.
+          schema:
+            type: boolean
+            default: true
+          example: true
+      responses:
+        '200':
+          description: Products with their prices.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/ProductWithPrices'
+              examples:
+                availableProducts:
+                  summary: Default response (`availableOnly` omitted or `true`)
+                  value:
+                    - id: 9f1d7c1e-4f6a-4c2b-8a3d-1a2b3c4d5e01
+                      name: Emperor's Chair
+                      shortDescription: Huge chair that will let you feel like a royal.
+                      inStock: 10
+                      allowSellingWhenOutOfStock: false
+                      category: furniture
+                      prices:
+                        gbpMinor: 12500
+                        eurMinor: null
+                    - id: 9f1d7c1e-4f6a-4c2b-8a3d-1a2b3c4d5e03
+                      name: Modular Corner Sofa
+                      shortDescription: Five-seat modular sofa in stain-resistant boucle fabric.
+                      inStock: 0
+                      allowSellingWhenOutOfStock: true
+                      category: furniture
+                      prices:
+                        gbpMinor: 129900
+                        eurMinor: 149900
+                allProducts:
+                  summary: Response with `availableOnly=false`
+                  value:
+                    - id: 9f1d7c1e-4f6a-4c2b-8a3d-1a2b3c4d5e04
+                      name: Volt Portable Power Bank
+                      shortDescription: 20,000 mAh USB-C power bank with fast charging.
+                      inStock: 10
+                      allowSellingWhenOutOfStock: true
+                      category: electronics
+                      prices: null
+        '400':
+          description: The `availableOnly` parameter is not a valid boolean.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                statusCode: 400
+                message: Validation failed (boolean string is expected)
+                error: Bad Request
+
+components:
+  schemas:
+    ProductPrices:
+      type: object
+      nullable: true
+      description: |
+        Price list entry for a product, in minor currency units, or `null` when
+        the price list has no value for either currency.
+      properties:
+        gbpMinor:
+          type: integer
+          nullable: true
+          description: Price in GBP minor units (pence), e.g. 12500 for £125.00.
+          example: 12500
+        eurMinor:
+          type: integer
+          nullable: true
+          description: Price in EUR minor units (cents), e.g. 149900 for €1,499.00.
+          example: 149900
+      required:
+        - gbpMinor
+        - eurMinor
+
+    ProductWithPrices:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Product identifier.
+          example: 9f1d7c1e-4f6a-4c2b-8a3d-1a2b3c4d5e01
+        name:
+          type: string
+          example: Emperor's Chair
+        shortDescription:
+          type: string
+          example: Huge chair that will let you feel like a royal.
+        inStock:
+          type: integer
+          minimum: 0
+          description: Number of units currently in stock.
+          example: 10
+        allowSellingWhenOutOfStock:
+          type: boolean
+          description: Whether the product may be sold when `inStock` is 0.
+          example: false
+        category:
+          type: string
+          nullable: true
+          enum:
+            - furniture
+            - electronics
+          example: furniture
+        prices:
+          $ref: '#/components/schemas/ProductPrices'
+      required:
+        - id
+        - name
+        - shortDescription
+        - inStock
+        - allowSellingWhenOutOfStock
+        - category
+        - prices
+
+    Error:
+      type: object
+      description: Standard NestJS HTTP error response.
+      properties:
+        statusCode:
+          type: integer
+          example: 400
+        message:
+          oneOf:
+            - type: string
+            - type: array
+              items:
+                type: string
+          example: Validation failed (boolean string is expected)
+        error:
+          type: string
+          example: Bad Request
+      required:
+        - statusCode
+        - message
