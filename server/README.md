@@ -31,6 +31,21 @@
 $ npm install
 ```
 
+Copy `.env.sample` to `.env` (or provide `DATABASE_URL` through the environment) before starting the app.
+
+## Database
+
+```bash
+# generate a migration from the schema
+$ npm run db:generate
+
+# apply pending migrations
+$ npm run db:migrate
+
+# open Drizzle Studio
+$ npm run db:studio
+```
+
 ## Compile and run the project
 
 ```bash
