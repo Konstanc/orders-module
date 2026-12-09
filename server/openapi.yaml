@@ -12,8 +12,8 @@ info:
 security: []
 
 servers:
-  - url: /
-    description: Current server
+  - url: /api
+    description: Current server (all routes use the `api` global prefix)
 
 tags:
   - name: Products

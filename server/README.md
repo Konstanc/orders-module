@@ -33,6 +33,12 @@ $ npm install
 
 Copy `.env.sample` to `.env` (or provide `DATABASE_URL` through the environment) before starting the app.
 
+## API
+
+All routes are served under the `api` prefix, configured once in
+`src/app.setup.ts` (`app.setGlobalPrefix('api')`) and shared with the e2e suite.
+For example, the product catalogue is `GET http://localhost:3000/api/products`.
+
 ## Database
 
 ```bash
@@ -77,6 +83,10 @@ $ npm run test:e2e
 # test coverage
 $ npm run test:cov
 ```
+
+The e2e suite boots the full app without a database: seeding is disabled and
+the routes it exercises do not query Postgres, so no test database needs to be
+created.
 
 ## Deployment
 

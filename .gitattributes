@@ -1,0 +1,10 @@
+# Normalise line endings in the repository and check out LF everywhere so Git
+# stops warning about CRLF conversions on every touched file.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.svg text

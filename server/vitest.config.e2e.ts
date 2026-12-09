@@ -7,9 +7,15 @@ export default defineConfig({
     root: './',
     include: ['**/*.e2e-spec.ts'],
     env: {
+      // The e2e suite boots the full AppModule but only exercises routes that
+      // do not touch Postgres. Seeding is disabled here, and the pg pool is
+      // lazy, so this placeholder connection string is never dialled. Set
+      // DATABASE_URL to point the suite at a real test database when needed.
+      // No test database has to exist for `npm run test:e2e`.
       DATABASE_URL:
         process.env.DATABASE_URL ??
-        'postgresql://devuser:devpassword@localhost:5432/fena_db_test',
+        'postgresql://unused:unused@localhost:5432/unused',
+      SEED_ON_STARTUP: 'false',
     },
   },
 });

@@ -1,22 +1,10 @@
 import { Inject, Injectable } from '@nestjs/common';
 import { and, eq, gte, isNotNull, or } from 'drizzle-orm';
 import { type Database, DRIZZLE } from '../db/database.module.js';
-import { type Category, priceList, products } from '../db/schema.js';
+import { priceList, products } from '../db/schema.js';
+import type { Product } from './product.contract.js';
 
-export type ProductPrices = {
-  gbpMinor: number | null;
-  eurMinor: number | null;
-};
-
-export type ProductWithPrices = {
-  id: string;
-  name: string;
-  shortDescription: string;
-  inStock: number;
-  allowSellingWhenOutOfStock: boolean;
-  category: Category | null;
-  prices: ProductPrices | null;
-};
+export type ProductWithPrices = Product;
 
 @Injectable()
 export class ProductsService {

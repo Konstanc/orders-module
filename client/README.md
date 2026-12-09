@@ -1,75 +1,62 @@
-# React + TypeScript + Vite
+# Orders module — client
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+React 19 + TypeScript + Vite single-page app that lists the product catalogue.
+Filtering (category) and sorting are driven by URL query parameters
+(`/products?category=furniture&sort=price-asc`).
 
-Currently, two official plugins are available:
+## Getting started
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Requires Node 20.19+ or 22.12+ (Vite 8) and the Nest API running (default:
+`http://localhost:3000`, serving routes under `/api`).
 
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-
+```sh
+npm install
+npm run dev
 ```
 
-You can also install [eslint-plugin-react-x](https://npmx.dev/package/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://npmx.dev/package/eslint-plugin-react-dom) for React-specific lint rules:
+The dev server proxies `/api/*` to the API. Point it somewhere else with
+`API_PROXY_TARGET` (see `.env.example`).
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+## Scripts
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+| Script              | Description                                              |
+| ------------------- | -------------------------------------------------------- |
+| `npm run dev`       | Vite dev server with HMR and the `/api` proxy             |
+| `npm run build`     | Type-check the app (`tsc -b`) and build `dist/`           |
+| `npm run preview`   | Serve the production build locally (no `/api` proxy)      |
+| `npm run lint`      | ESLint                                                    |
+| `npm run typecheck` | Type-check the app and tooling configs                    |
+| `npm test`          | Type-check the tests, then run Vitest once                |
+| `npm run test:watch` | Vitest in watch mode                                    |
 
-```
+## Environment variables
+
+- `VITE_API_URL` — API base URL. Defaults to `/api`.
+- `API_PROXY_TARGET` — dev-only proxy target. Defaults to `http://localhost:3000`.
+  It is read by `vite.config.ts` through `loadEnv`, so it works from `.env` as
+  well as from the shell.
+
+## API contract
+
+The response types (`Product`, `ProductPrices`, `Category`) are defined once in
+`../server/src/products/product.contract.ts` and imported type-only by
+`src/api/products.ts`, so the client and server cannot drift. The file has no
+runtime dependencies and is erased at build time; the server's database enum is
+compile-time checked against the contract in `server/src/db/schema.ts`.
+
+Out-of-stock behaviour: the catalogue requests `availableOnly=true` (the API
+default), so only products that can currently be sold are shown.
+
+This relies on the client and server living in the same repository and being
+built together: the contract file is read from `../server`, so building
+`client/` in isolation (for example with a Docker build context limited to
+`client/`) will fail.
+
+## Deployment
+
+`npm run build` produces a static `dist/`. When hosting it:
+
+- Rewrite unknown paths to `/index.html` (SPA fallback) so deep links such as
+  `/products` work.
+- Proxy `/api/*` to the Nest server, which applies the `api` global prefix
+  itself, or set `VITE_API_URL` to an absolute URL and enable CORS on the API.
