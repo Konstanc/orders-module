@@ -6,17 +6,17 @@ import {
   OnModuleDestroy,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { drizzle, NodePgDatabase } from 'drizzle-orm/node-postgres';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
+import { type Database, DRIZZLE } from './database.constants.js';
 import * as schema from './schema.js';
+import { SeedService } from './seed.service.js';
 
-export const DRIZZLE = Symbol('DRIZZLE');
+export { type Database, DRIZZLE } from './database.constants.js';
 
 const PG_POOL = Symbol('PG_POOL');
 
 const logger = new Logger('DatabaseModule');
-
-export type Database = NodePgDatabase<typeof schema>;
 
 @Global()
 @Module({
@@ -44,6 +44,7 @@ export type Database = NodePgDatabase<typeof schema>;
       inject: [PG_POOL],
       useFactory: (pool: Pool): Database => drizzle(pool, { schema }),
     },
+    SeedService,
   ],
   exports: [DRIZZLE],
 })

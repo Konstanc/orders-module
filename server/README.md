@@ -42,9 +42,15 @@ $ npm run db:generate
 # apply pending migrations
 $ npm run db:migrate
 
+# insert the development seed data (idempotent)
+$ npm run db:seed
+
 # open Drizzle Studio
 $ npm run db:studio
 ```
+
+Set `SEED_ON_STARTUP=true` to run the same idempotent seed whenever the app
+starts. It is disabled by default.
 
 ## Compile and run the project
 
