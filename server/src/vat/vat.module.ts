@@ -5,5 +5,6 @@ import { VatService } from './vat.service.js';
 @Module({
   controllers: [VatController],
   providers: [VatService],
+  exports: [VatService],
 })
 export class VatModule {}

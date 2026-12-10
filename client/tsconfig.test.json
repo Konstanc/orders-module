@@ -11,7 +11,8 @@
     "../server/src/common/country.contract.ts",
     "../server/src/products/product.contract.ts",
     "../server/src/customers/customer.contract.ts",
-    "../server/src/vat/vat.contract.ts"
+    "../server/src/vat/vat.contract.ts",
+    "../server/src/orders/order.contract.ts"
   ],
   "exclude": []
 }

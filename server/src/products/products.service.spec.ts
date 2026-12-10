@@ -24,6 +24,7 @@ function createQueryMock(rows: ProductRow[]) {
 
   return {
     db: { select } as unknown as Database,
+    select,
     where,
     orderBy,
   };
@@ -145,5 +146,65 @@ describe('ProductsService', () => {
     await service.findAll(false);
 
     expect(orderBy).toHaveBeenCalledWith(products.name);
+  });
+
+  describe('findByIds', () => {
+    it('returns the requested products, including unavailable ones', async () => {
+      const { db } = createQueryMock(productRows);
+      const service = new ProductsService(db);
+
+      await expect(
+        service.findByIds(['product-1', 'product-2', 'product-3']),
+      ).resolves.toEqual([
+        {
+          id: 'product-1',
+          name: 'Emperor Chair',
+          shortDescription: 'A royal chair.',
+          inStock: 10,
+          allowSellingWhenOutOfStock: false,
+          category: 'furniture',
+          prices: { gbpMinor: 12_500, eurMinor: null },
+        },
+        {
+          id: 'product-2',
+          name: 'Power Bank',
+          shortDescription: 'A portable power bank.',
+          inStock: 0,
+          allowSellingWhenOutOfStock: true,
+          category: 'electronics',
+          prices: null,
+        },
+        {
+          id: 'product-3',
+          name: 'Modular Sofa',
+          shortDescription: 'A modular sofa.',
+          inStock: 0,
+          allowSellingWhenOutOfStock: true,
+          category: 'furniture',
+          prices: { gbpMinor: 129_900, eurMinor: 149_900 },
+        },
+      ]);
+    });
+
+    it('filters by the given ids', async () => {
+      const { db, where } = createQueryMock(productRows);
+      const service = new ProductsService(db);
+
+      await service.findByIds(['product-1', 'product-2']);
+
+      const { sql, params } = getFilter(where);
+
+      expect(sql).toContain('"products"."id" in');
+      expect(params).toEqual(['product-1', 'product-2']);
+    });
+
+    it('does not query the database when no ids are given', async () => {
+      const { db, select } = createQueryMock(productRows);
+      const service = new ProductsService(db);
+
+      await expect(service.findByIds([])).resolves.toEqual([]);
+
+      expect(select).not.toHaveBeenCalled();
+    });
   });
 });
