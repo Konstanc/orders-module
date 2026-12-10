@@ -44,6 +44,7 @@ const customer: Customer = {
   orderCurrency: 'EUR',
   completedOrdersCount: 0,
   abandonedOrdersCount: 0,
+  discountCoupons: [],
 }
 
 function renderApp() {
@@ -60,6 +61,22 @@ function renderApp() {
       </MemoryRouter>
     </QueryClientProvider>,
   )
+}
+
+async function signIn(
+  user: ReturnType<typeof userEvent.setup>,
+  asCustomer: Customer = customer,
+) {
+  await user.click(screen.getByRole('button', { name: 'Sign in' }))
+  const signInDialog = screen.getByRole('dialog', { name: 'Sign in' })
+  await user.type(
+    within(signInDialog).getByLabelText('Email'),
+    asCustomer.email,
+  )
+  await user.click(
+    within(signInDialog).getByRole('button', { name: 'Sign in' }),
+  )
+  await screen.findByText(asCustomer.name)
 }
 
 beforeEach(() => {
@@ -145,6 +162,7 @@ describe('App shopping cart', () => {
   const cartItem: CartItem = {
     productId: '1',
     name: 'Aurora Smart Speaker',
+    category: 'electronics',
     prices: { gbpMinor: 7999, eurMinor: 8999 },
     quantity: 1,
     maxQuantity: 10,
@@ -193,6 +211,7 @@ describe('App shopping cart', () => {
       {
         productId: '1',
         name: 'Aurora Smart Speaker',
+        category: 'electronics',
         prices: { gbpMinor: 7999, eurMinor: 8999 },
         quantity: 1,
         maxQuantity: 10,
@@ -285,21 +304,199 @@ describe('App shopping cart', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   })
 
+  it('applies a discount coupon from the signed in customer', async () => {
+    const user = userEvent.setup()
+    const couponCustomer: Customer = {
+      ...customer,
+      deliveryCountry: 'GB',
+      orderCurrency: 'GBP',
+      discountCoupons: [
+        { code: 'ALL25', discountPercentage: 25, category: null },
+      ],
+    }
+    vi.mocked(loginCustomer).mockResolvedValueOnce(couponCustomer)
+    storeCart([cartItem])
+    renderApp()
+
+    await signIn(user, couponCustomer)
+
+    await user.click(
+      screen.getByRole('button', { name: 'Shopping cart, 1 item' }),
+    )
+    const cartDialog = screen.getByRole('dialog', { name: 'Shopping cart' })
+    await user.type(
+      within(cartDialog).getByLabelText('Discount coupon'),
+      'ALL25',
+    )
+
+    expect(within(cartDialog).getByTestId('cart-discount')).toHaveTextContent(
+      '-£20.00',
+    )
+    expect(within(cartDialog).getByTestId('cart-total')).toHaveTextContent(
+      '£71.99',
+    )
+  })
+
+  it('keeps an applied coupon when the cart is closed and reopened', async () => {
+    const user = userEvent.setup()
+    const couponCustomer: Customer = {
+      ...customer,
+      deliveryCountry: 'GB',
+      orderCurrency: 'GBP',
+      discountCoupons: [
+        { code: 'ALL25', discountPercentage: 25, category: null },
+      ],
+    }
+    vi.mocked(loginCustomer).mockResolvedValueOnce(couponCustomer)
+    storeCart([cartItem])
+    renderApp()
+
+    await signIn(user, couponCustomer)
+
+    await user.click(
+      screen.getByRole('button', { name: 'Shopping cart, 1 item' }),
+    )
+    const cartDialog = screen.getByRole('dialog', { name: 'Shopping cart' })
+    await user.type(
+      within(cartDialog).getByLabelText('Discount coupon'),
+      'ALL25',
+    )
+    await user.click(
+      within(cartDialog).getByRole('button', { name: 'Continue shopping' }),
+    )
+
+    await user.click(
+      screen.getByRole('button', { name: 'Shopping cart, 1 item' }),
+    )
+    const reopenedDialog = screen.getByRole('dialog', {
+      name: 'Shopping cart',
+    })
+
+    expect(
+      within(reopenedDialog).getByLabelText('Discount coupon'),
+    ).toHaveValue('ALL25')
+    expect(
+      within(reopenedDialog).getByTestId('cart-discount'),
+    ).toHaveTextContent('-£20.00')
+    expect(
+      within(reopenedDialog).getByTestId('cart-total'),
+    ).toHaveTextContent('£71.99')
+  })
+
+  it('recalculates an applied coupon when the delivery country changes', async () => {
+    const user = userEvent.setup()
+    const couponCustomer: Customer = {
+      ...customer,
+      deliveryCountry: 'GB',
+      orderCurrency: 'GBP',
+      discountCoupons: [
+        { code: 'ALL25', discountPercentage: 25, category: null },
+      ],
+    }
+    vi.mocked(loginCustomer).mockResolvedValueOnce(couponCustomer)
+    storeCart([cartItem])
+    renderApp()
+
+    await signIn(user, couponCustomer)
+
+    await user.click(
+      screen.getByRole('button', { name: 'Shopping cart, 1 item' }),
+    )
+    let cartDialog = screen.getByRole('dialog', { name: 'Shopping cart' })
+    await user.type(
+      within(cartDialog).getByLabelText('Discount coupon'),
+      'ALL25',
+    )
+    await user.click(
+      within(cartDialog).getByRole('button', { name: 'Continue shopping' }),
+    )
+
+    await user.click(
+      screen.getByRole('button', { name: 'Country: United Kingdom' }),
+    )
+    await user.click(screen.getByRole('option', { name: 'Ireland' }))
+
+    await user.click(
+      screen.getByRole('button', { name: 'Shopping cart, 1 item' }),
+    )
+    cartDialog = screen.getByRole('dialog', { name: 'Shopping cart' })
+
+    expect(
+      within(cartDialog).getByLabelText('Discount coupon'),
+    ).toHaveValue('ALL25')
+    expect(
+      within(cartDialog).getByTestId('cart-discount'),
+    ).toHaveTextContent('-€22.50')
+    expect(
+      within(cartDialog).getByTestId('cart-total'),
+    ).toHaveTextContent('€83.01')
+  })
+
+  it('clears an applied coupon when the cart is cleared', async () => {
+    const user = userEvent.setup()
+    const couponCustomer: Customer = {
+      ...customer,
+      deliveryCountry: 'GB',
+      orderCurrency: 'GBP',
+      discountCoupons: [
+        { code: 'ALL25', discountPercentage: 25, category: null },
+      ],
+    }
+    vi.mocked(loginCustomer).mockResolvedValueOnce(couponCustomer)
+    vi.mocked(fetchProducts).mockResolvedValue([product])
+    storeCart([cartItem])
+    renderApp()
+
+    await signIn(user, couponCustomer)
+
+    await user.click(
+      screen.getByRole('button', { name: 'Shopping cart, 1 item' }),
+    )
+    const cartDialog = screen.getByRole('dialog', { name: 'Shopping cart' })
+    await user.type(
+      within(cartDialog).getByLabelText('Discount coupon'),
+      'ALL25',
+    )
+    await user.click(
+      within(cartDialog).getByRole('button', { name: 'Clear cart' }),
+    )
+    await user.click(
+      within(cartDialog).getByRole('button', { name: 'Continue shopping' }),
+    )
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Add to cart' }),
+    )
+    await user.click(
+      within(
+        screen.getByRole('dialog', { name: 'Added to cart' }),
+      ).getByRole('button', { name: 'Continue shopping' }),
+    )
+
+    await user.click(
+      screen.getByRole('button', { name: 'Shopping cart, 1 item' }),
+    )
+    const reopenedDialog = screen.getByRole('dialog', {
+      name: 'Shopping cart',
+    })
+
+    expect(
+      within(reopenedDialog).getByLabelText('Discount coupon'),
+    ).toHaveValue('')
+    expect(
+      within(reopenedDialog).queryByTestId('cart-discount'),
+    ).not.toBeInTheDocument()
+    expect(
+      within(reopenedDialog).getByTestId('cart-total'),
+    ).toHaveTextContent('£95.99')
+  })
+
   it('does not ask a signed in customer to sign in again to place an order', async () => {
     const user = userEvent.setup()
     storeCart([cartItem])
     renderApp()
 
-    await user.click(screen.getByRole('button', { name: 'Sign in' }))
-    const signInDialog = screen.getByRole('dialog', { name: 'Sign in' })
-    await user.type(
-      within(signInDialog).getByLabelText('Email'),
-      customer.email,
-    )
-    await user.click(
-      within(signInDialog).getByRole('button', { name: 'Sign in' }),
-    )
-    await screen.findByText(customer.name)
+    await signIn(user)
 
     await openCartForOrder(user)
 
@@ -458,6 +655,7 @@ describe('App shopping cart', () => {
       {
         productId: '1',
         name: 'Aurora Smart Speaker',
+        category: 'electronics',
         prices: { gbpMinor: 7999, eurMinor: 8999 },
         quantity: 1,
         maxQuantity: 1,

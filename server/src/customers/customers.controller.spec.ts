@@ -14,6 +14,7 @@ const customer: Customer = {
   orderCurrency: 'GBP',
   completedOrdersCount: 2,
   abandonedOrdersCount: 3,
+  discountCoupons: [],
 };
 
 describe('CustomersController', () => {

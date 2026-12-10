@@ -8,6 +8,7 @@ import {
   pgTable,
   primaryKey,
   text,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 import type {
@@ -86,6 +87,12 @@ export const discountCoupons = pgTable(
   },
   (table) => [
     primaryKey({ columns: [table.customerId, table.code] }),
+    // The client matches coupon codes case-insensitively, so two rows that
+    // differ only by case would be ambiguous. Keep codes unique ignoring case.
+    uniqueIndex('discount_coupons_customer_id_code_ci_unique').on(
+      table.customerId,
+      sql`lower(${table.code})`,
+    ),
     check(
       'discount_coupons_percentage_range',
       sql`${table.discountPercentage} >= 0 and ${table.discountPercentage} <= 100`,

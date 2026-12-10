@@ -13,6 +13,7 @@ const customer: Customer = {
   orderCurrency: 'GBP',
   completedOrdersCount: 2,
   abandonedOrdersCount: 3,
+  discountCoupons: [],
 }
 
 function stubFetch(response: Partial<Response>) {

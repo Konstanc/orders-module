@@ -1,8 +1,13 @@
-import { useId } from 'react'
+import { useId, useState } from 'react'
+import type { DiscountCoupon } from '../api/customers'
 import { getCountryName, type CountryCode } from '../lib/countries'
 import {
+  findDiscountCoupon,
+  getAvailableDiscountCoupons,
   getCartItemCount,
   getCartTotalMinor,
+  getDiscountMinor,
+  getItemDiscountMinor,
   type CartItem,
 } from '../lib/cart'
 import {
@@ -17,6 +22,11 @@ type CartDialogProps = {
   country: CountryCode
   vatPercent: number | null
   isVatPending: boolean
+  /** Coupons belonging to the signed-in customer; the API omits expired ones. */
+  discountCoupons?: readonly DiscountCoupon[]
+  /** Code of the coupon the customer has applied, or null when none is. */
+  appliedCouponCode: string | null
+  onAppliedCouponCodeChange: (code: string | null) => void
   onClose: () => void
   onRemoveItem: (productId: string) => void
   onQuantityChange: (productId: string, quantity: number) => void
@@ -29,6 +39,9 @@ function CartDialog({
   country,
   vatPercent,
   isVatPending,
+  discountCoupons,
+  appliedCouponCode,
+  onAppliedCouponCodeChange,
   onClose,
   onRemoveItem,
   onQuantityChange,
@@ -36,35 +49,93 @@ function CartDialog({
   onPlaceOrder,
 }: CartDialogProps) {
   const titleId = useId()
+  const couponInputId = useId()
+  const couponErrorId = useId()
+  const couponStatusId = useId()
+  const [couponCode, setCouponCode] = useState(appliedCouponCode ?? '')
+  const [couponError, setCouponError] = useState<string | null>(null)
+  const availableCoupons = getAvailableDiscountCoupons(discountCoupons)
+  const appliedCoupon = appliedCouponCode
+    ? findDiscountCoupon(availableCoupons, appliedCouponCode)
+    : null
   const itemCount = getCartItemCount(items)
   const totalMinor = getCartTotalMinor(items, country)
-  // Sum the VAT of each line so the total matches the line prices shown below.
+  // Client-side discount maths is for display only: whatever records the order
+  // must revalidate the coupon and recalculate the total on the server.
+  const discountMinor = appliedCoupon
+    ? getDiscountMinor(items, country, appliedCoupon)
+    : 0
+  // Show the discount on individual products only when it applies to some of
+  // the priced products but not all of them. Otherwise the summary is enough.
+  const pricedItems = items.filter(
+    (item) => getPriceMinorForCountry(item, country) !== null,
+  )
+  const showLineDiscounts =
+    appliedCoupon?.category != null &&
+    pricedItems.some((item) => item.category === appliedCoupon.category) &&
+    pricedItems.some((item) => item.category !== appliedCoupon.category)
+  const discountedNetMinor = Math.max(0, totalMinor - discountMinor)
+  // The discount reduces the net price first; VAT is calculated on what is
+  // left, so no VAT is charged on the discounted amount.
   const totalVatMinor =
     vatPercent === null
       ? null
-      : items.reduce((total, item) => {
-          const unitPriceMinor = getPriceMinorForCountry(item, country)
+      : discountMinor > 0
+        ? calculateVat(discountedNetMinor, vatPercent).vatMinor
+        : // Without a discount, sum the VAT of each line so the total matches
+          // the line prices shown above.
+          items.reduce((total, item) => {
+            const unitPriceMinor = getPriceMinorForCountry(item, country)
 
-          return unitPriceMinor === null
-            ? total
-            : total +
-                calculateVat(unitPriceMinor * item.quantity, vatPercent)
-                  .vatMinor
-        }, 0)
+            return unitPriceMinor === null
+              ? total
+              : total +
+                  calculateVat(unitPriceMinor * item.quantity, vatPercent)
+                    .vatMinor
+          }, 0)
   const totalVatAmounts =
     totalVatMinor === null
       ? null
       : {
-          netMinor: totalMinor,
+          netMinor: discountedNetMinor,
           vatMinor: totalVatMinor,
-          grossMinor: totalMinor + totalVatMinor,
+          grossMinor: discountedNetMinor + totalVatMinor,
         }
   const countryName = getCountryName(country)
-  const pricedLineCount = items.filter(
-    (item) => getPriceMinorForCountry(item, country) !== null,
-  ).length
+  const pricedLineCount = pricedItems.length
   const hasUnpricedLines = pricedLineCount < items.length
   const totalUnavailable = items.length > 0 && pricedLineCount === 0
+
+  function applyCouponCode(code: string) {
+    setCouponCode(code)
+    onAppliedCouponCodeChange(code)
+  }
+
+  function handleCouponChange(value: string) {
+    setCouponCode(value)
+    setCouponError(null)
+
+    // Check the code as it is entered: a matching coupon is applied straight
+    // away, and a partial or unknown code clears any previously applied one.
+    onAppliedCouponCodeChange(
+      findDiscountCoupon(availableCoupons, value)?.code ?? null,
+    )
+  }
+
+  function handleCouponBlur() {
+    const coupon = findDiscountCoupon(availableCoupons, couponCode)
+
+    if (coupon) {
+      applyCouponCode(coupon.code)
+      setCouponError(null)
+      return
+    }
+
+    if (couponCode.trim() !== '') {
+      onAppliedCouponCodeChange(null)
+      setCouponError('That discount coupon code is not valid.')
+    }
+  }
 
   return (
     <ModalDialog
@@ -120,6 +191,10 @@ function CartDialog({
                 unitPriceMinor === null
                   ? null
                   : unitPriceMinor * item.quantity
+              const lineDiscountMinor =
+                appliedCoupon && showLineDiscounts
+                  ? getItemDiscountMinor(item, country, appliedCoupon)
+                  : 0
 
               return (
                 <li
@@ -140,6 +215,15 @@ function CartDialog({
                           {formatPriceMinor(unitPriceMinor, country)} each
                         </span>
                         <span>ex VAT</span>
+                      </p>
+                    )}
+                    {lineDiscountMinor > 0 && appliedCoupon && (
+                      <p
+                        data-testid={`cart-line-discount-${item.productId}`}
+                        className="mt-0.5 text-xs font-medium text-green-700"
+                      >
+                        Discount ({appliedCoupon.code}):{' '}
+                        {formatPriceMinor(-lineDiscountMinor, country)}
                       </p>
                     )}
                   </div>
@@ -199,6 +283,59 @@ function CartDialog({
             })}
           </ul>
 
+          {availableCoupons.length > 0 && !totalUnavailable && (
+            <div className="mt-3 border-t border-gray-200 pt-3">
+              <label
+                htmlFor={couponInputId}
+                className="block text-xs font-medium tracking-wide text-gray-500 uppercase"
+              >
+                Discount coupon
+              </label>
+              <input
+                id={couponInputId}
+                type="text"
+                value={couponCode}
+                onChange={(event) => handleCouponChange(event.target.value)}
+                onBlur={handleCouponBlur}
+                aria-invalid={couponError ? true : undefined}
+                aria-describedby={
+                  couponError
+                    ? couponErrorId
+                    : appliedCoupon
+                      ? couponStatusId
+                      : undefined
+                }
+                autoComplete="off"
+                placeholder="Enter coupon code"
+                className="mt-1 w-full rounded-sm border border-gray-200 bg-white px-2.5 py-1.5 text-sm text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900"
+              />
+
+              {couponError && (
+                <p
+                  id={couponErrorId}
+                  role="alert"
+                  className="mt-2 text-xs text-red-700"
+                >
+                  {couponError}
+                </p>
+              )}
+
+              {appliedCoupon && !couponError && (
+                <p
+                  id={couponStatusId}
+                  role="status"
+                  className={`mt-2 text-xs ${
+                    discountMinor > 0 ? 'text-green-700' : 'text-gray-500'
+                  }`}
+                >
+                  {discountMinor > 0
+                    ? `Discount coupon ${appliedCoupon.code} applied.`
+                    : `Discount coupon ${appliedCoupon.code} does not apply to any items in your cart.`}
+                </p>
+              )}
+            </div>
+          )}
+
           <div className="mt-3 border-t border-gray-200 pt-3">
             {totalUnavailable ? (
               <div className="flex items-center justify-between">
@@ -225,6 +362,20 @@ function CartDialog({
                     {formatPriceMinor(totalMinor, country)}
                   </span>
                 </div>
+                {appliedCoupon && discountMinor > 0 && (
+                  <div className="mt-1 flex items-center justify-between">
+                    <span className="text-sm text-gray-600">
+                      Discount ({appliedCoupon.code},{' '}
+                      {appliedCoupon.discountPercentage}%)
+                    </span>
+                    <span
+                      data-testid="cart-discount"
+                      className="text-right text-sm font-medium text-green-700"
+                    >
+                      {formatPriceMinor(-discountMinor, country)}
+                    </span>
+                  </div>
+                )}
                 {totalVatAmounts !== null && vatPercent !== null && (
                   <div className="mt-1 flex items-center justify-between">
                     <span className="text-sm text-gray-600">
@@ -254,7 +405,7 @@ function CartDialog({
                       ? formatPriceMinor(totalVatAmounts.grossMinor, country)
                       : isVatPending
                         ? '—'
-                        : formatPriceMinor(totalMinor, country)}
+                        : formatPriceMinor(discountedNetMinor, country)}
                   </span>
                 </div>
               </>

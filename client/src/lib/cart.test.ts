@@ -1,10 +1,14 @@
 import { beforeEach, describe, expect, it } from 'vitest'
+import type { DiscountCoupon } from '../api/customers'
 import type { Product } from '../api/products'
 import {
   addCartItem,
   CART_STORAGE_KEY,
+  findDiscountCoupon,
+  getAvailableDiscountCoupons,
   getCartItemCount,
   getCartTotalMinor,
+  getDiscountMinor,
   getMaxCartQuantity,
   loadStoredCart,
   MAX_CART_QUANTITY,
@@ -31,6 +35,7 @@ function item(overrides: Partial<CartItem> = {}): CartItem {
   return {
     productId: '1',
     name: 'Aurora Smart Speaker',
+    category: 'electronics',
     prices: { gbpMinor: 7999, eurMinor: 8999 },
     quantity: 1,
     maxQuantity: 10,
@@ -71,7 +76,7 @@ describe('getMaxCartQuantity', () => {
 })
 
 describe('addCartItem', () => {
-  it('adds a product with a snapshot of its name, prices and stock limit', () => {
+  it('adds a product with a snapshot of its name, category, prices and stock limit', () => {
     expect(addCartItem([], product())).toEqual([item()])
   })
 
@@ -216,6 +221,64 @@ describe('cart totals', () => {
   })
 })
 
+describe('discount coupons', () => {
+  const allCoupon: DiscountCoupon = {
+    code: 'ALL10',
+    discountPercentage: 10,
+    category: null,
+  }
+  const furnitureCoupon: DiscountCoupon = {
+    code: 'FURNITURE20',
+    discountPercentage: 20,
+    category: 'furniture',
+  }
+  const cart = [
+    item({ productId: '1', quantity: 2 }),
+    item({
+      productId: '2',
+      name: 'Emperor Chair',
+      category: 'furniture',
+      prices: { gbpMinor: 12500, eurMinor: null },
+    }),
+  ]
+
+  it('hides coupons whose discount percentage makes no sense', () => {
+    const coupons: DiscountCoupon[] = [
+      { ...allCoupon, code: 'ZERO', discountPercentage: 0 },
+      { ...allCoupon, code: 'TOO MUCH', discountPercentage: 101 },
+      { ...allCoupon, code: 'NOT A NUMBER', discountPercentage: Number.NaN },
+      allCoupon,
+    ]
+
+    expect(getAvailableDiscountCoupons(coupons)).toEqual([allCoupon])
+    expect(getAvailableDiscountCoupons(undefined)).toEqual([])
+  })
+
+  it('finds a usable coupon by code, ignoring case and whitespace', () => {
+    const coupons = [{ ...allCoupon, code: 'all10' }, furnitureCoupon]
+
+    expect(findDiscountCoupon(coupons, '  ALL10 ')).toMatchObject({
+      code: 'all10',
+    })
+    expect(findDiscountCoupon(coupons, 'MISSING')).toBeNull()
+    expect(findDiscountCoupon(coupons, '   ')).toBeNull()
+  })
+
+  it('applies a coupon without a category to every priced line', () => {
+    expect(getDiscountMinor(cart, 'GB', allCoupon)).toBe(2850)
+  })
+
+  it('applies a category coupon only to lines in that category', () => {
+    expect(getDiscountMinor(cart, 'GB', furnitureCoupon)).toBe(2500)
+  })
+
+  it('ignores lines that have no price in the selected country', () => {
+    // The furniture line has no EUR price, so only the electronics line counts.
+    expect(getDiscountMinor(cart, 'IE', allCoupon)).toBe(1800)
+    expect(getDiscountMinor(cart, 'IE', furnitureCoupon)).toBe(0)
+  })
+})
+
 describe('cart storage', () => {
   it('starts empty when nothing is stored', () => {
     expect(loadStoredCart()).toEqual([])
@@ -254,7 +317,12 @@ describe('cart storage', () => {
 
     expect(loadStoredCart()).toEqual([
       item(),
-      item({ productId: '5', name: 'Null price', prices: null }),
+      item({
+        productId: '5',
+        name: 'Null price',
+        category: null,
+        prices: null,
+      }),
     ])
   })
 
@@ -272,7 +340,7 @@ describe('cart storage', () => {
     )
 
     expect(loadStoredCart()).toEqual([
-      item({ quantity: 2, maxQuantity: MAX_CART_QUANTITY }),
+      item({ quantity: 2, maxQuantity: MAX_CART_QUANTITY, category: null }),
     ])
   })
 

@@ -1,13 +1,20 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { describe, expect, it, vi } from 'vitest'
-import type { CartItem } from '../lib/cart'
+import type { DiscountCoupon } from '../api/customers'
+import {
+  removeCartItem,
+  setCartItemQuantity,
+  type CartItem,
+} from '../lib/cart'
 import CartDialog from './CartDialog'
 
 function item(overrides: Partial<CartItem> = {}): CartItem {
   return {
     productId: '1',
     name: 'Aurora Smart Speaker',
+    category: 'electronics',
     prices: { gbpMinor: 7999, eurMinor: 8999 },
     quantity: 1,
     maxQuantity: 10,
@@ -15,11 +22,19 @@ function item(overrides: Partial<CartItem> = {}): CartItem {
   }
 }
 
+async function applyCoupon(
+  user: ReturnType<typeof userEvent.setup>,
+  code: string,
+) {
+  await user.type(screen.getByLabelText('Discount coupon'), code)
+}
+
 function renderDialog(
   items: readonly CartItem[] = [item()],
   country: 'GB' | 'IE' = 'GB',
   vatPercent: number | null = country === 'IE' ? 23 : 20,
   isVatPending = false,
+  discountCoupons?: readonly DiscountCoupon[],
 ) {
   const handlers = {
     onClose: vi.fn(),
@@ -29,15 +44,39 @@ function renderDialog(
     onPlaceOrder: vi.fn(),
   }
 
-  render(
-    <CartDialog
-      items={items}
-      country={country}
-      vatPercent={vatPercent}
-      isVatPending={isVatPending}
-      {...handlers}
-    />,
-  )
+  function DialogHarness() {
+    const [cartItems, setCartItems] = useState<readonly CartItem[]>(items)
+    const [appliedCouponCode, setAppliedCouponCode] = useState<string | null>(
+      null,
+    )
+
+    return (
+      <CartDialog
+        items={cartItems}
+        country={country}
+        vatPercent={vatPercent}
+        isVatPending={isVatPending}
+        discountCoupons={discountCoupons}
+        appliedCouponCode={appliedCouponCode}
+        onAppliedCouponCodeChange={setAppliedCouponCode}
+        onRemoveItem={(productId) => {
+          handlers.onRemoveItem(productId)
+          setCartItems((current) => removeCartItem(current, productId))
+        }}
+        onQuantityChange={(productId, quantity) => {
+          handlers.onQuantityChange(productId, quantity)
+          setCartItems((current) =>
+            setCartItemQuantity(current, productId, quantity),
+          )
+        }}
+        onClose={handlers.onClose}
+        onClear={handlers.onClear}
+        onPlaceOrder={handlers.onPlaceOrder}
+      />
+    )
+  }
+
+  render(<DialogHarness />)
 
   return handlers
 }
@@ -88,6 +127,230 @@ describe('CartDialog', () => {
     expect(screen.queryByText('€110.69 each')).not.toBeInTheDocument()
     expect(screen.getByText('VAT (23%)')).toBeInTheDocument()
     expect(screen.getByTestId('cart-total')).toHaveTextContent('€221.38')
+  })
+
+  it('hides the discount coupon field when the customer has no usable coupons', () => {
+    renderDialog([item()], 'GB', 20, false, [
+      { code: 'ZERO', discountPercentage: 0, category: null },
+    ])
+
+    expect(screen.queryByLabelText('Discount coupon')).not.toBeInTheDocument()
+  })
+
+  it('shows the discount coupon field when the customer has a usable coupon', () => {
+    renderDialog([item()], 'GB', 20, false, [
+      { code: 'ALL25', discountPercentage: 25, category: null },
+    ])
+
+    expect(screen.getByLabelText('Discount coupon')).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Apply' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('applies a coupon as soon as the code is entered', async () => {
+    const user = userEvent.setup()
+    renderDialog([item()], 'GB', 20, false, [
+      { code: 'ALL25', discountPercentage: 25, category: null },
+    ])
+
+    const input = screen.getByLabelText('Discount coupon')
+    await user.type(input, 'ALL2')
+    expect(screen.queryByTestId('cart-discount')).not.toBeInTheDocument()
+
+    await user.type(input, '5')
+
+    expect(screen.getByTestId('cart-discount')).toHaveTextContent('-£20.00')
+  })
+
+  it('applies a coupon when the field loses focus', async () => {
+    const user = userEvent.setup()
+    renderDialog([item()], 'GB', 20, false, [
+      { code: 'ALL25', discountPercentage: 25, category: null },
+    ])
+
+    await user.type(screen.getByLabelText('Discount coupon'), 'ALL25')
+    await user.tab()
+
+    expect(screen.getByTestId('cart-discount')).toHaveTextContent('-£20.00')
+  })
+
+  it('applies a valid coupon before calculating VAT', async () => {
+    const user = userEvent.setup()
+    renderDialog([item()], 'GB', 20, false, [
+      { code: 'ALL25', discountPercentage: 25, category: null },
+    ])
+
+    await applyCoupon(user, 'ALL25')
+
+    expect(
+      screen.getByText('Discount coupon ALL25 applied.'),
+    ).toBeInTheDocument()
+    expect(screen.getByTestId('cart-subtotal')).toHaveTextContent('£79.99')
+    expect(screen.getByTestId('cart-discount')).toHaveTextContent('-£20.00')
+    // An all-products coupon is only shown in the summary.
+    expect(
+      screen.queryByTestId('cart-line-discount-1'),
+    ).not.toBeInTheDocument()
+    // 25% off £79.99 leaves £59.99 net; VAT is charged on that amount.
+    expect(screen.getByTestId('cart-vat')).toHaveTextContent('£12.00')
+    expect(screen.getByTestId('cart-total')).toHaveTextContent('£71.99')
+  })
+
+  it('applies a category coupon only to products in that category', async () => {
+    const user = userEvent.setup()
+    renderDialog(
+      [
+        item(),
+        item({
+          productId: '2',
+          name: 'Emperor Chair',
+          category: 'furniture',
+          prices: { gbpMinor: 12500, eurMinor: null },
+        }),
+      ],
+      'GB',
+      20,
+      false,
+      [
+        {
+          code: 'FURNITURE20',
+          discountPercentage: 20,
+          category: 'furniture',
+        },
+      ],
+    )
+
+    await applyCoupon(user, 'FURNITURE20')
+
+    expect(screen.getByTestId('cart-subtotal')).toHaveTextContent('£204.99')
+    // Only the £125.00 chair gets the 20% discount, shown on its line and in
+    // the summary.
+    expect(screen.getByTestId('cart-line-discount-2')).toHaveTextContent(
+      'Discount (FURNITURE20): -£25.00',
+    )
+    expect(
+      screen.queryByTestId('cart-line-discount-1'),
+    ).not.toBeInTheDocument()
+    expect(screen.getByTestId('cart-discount')).toHaveTextContent('-£25.00')
+    expect(screen.getByTestId('cart-vat')).toHaveTextContent('£36.00')
+    expect(screen.getByTestId('cart-total')).toHaveTextContent('£215.99')
+  })
+
+  it('shows a category coupon only in the summary when it discounts every product', async () => {
+    const user = userEvent.setup()
+    renderDialog([item()], 'GB', 20, false, [
+      {
+        code: 'ELECTRONICS10',
+        discountPercentage: 10,
+        category: 'electronics',
+      },
+    ])
+
+    await applyCoupon(user, 'ELECTRONICS10')
+
+    expect(
+      screen.queryByTestId('cart-line-discount-1'),
+    ).not.toBeInTheDocument()
+    expect(screen.getByTestId('cart-discount')).toHaveTextContent('-£8.00')
+  })
+
+  it('says so when a category coupon matches nothing in the cart', async () => {
+    const user = userEvent.setup()
+    renderDialog([item()], 'GB', 20, false, [
+      {
+        code: 'FURNITURE20',
+        discountPercentage: 20,
+        category: 'furniture',
+      },
+    ])
+
+    await applyCoupon(user, 'FURNITURE20')
+
+    expect(
+      screen.getByText(
+        'Discount coupon FURNITURE20 does not apply to any items in your cart.',
+      ),
+    ).toBeInTheDocument()
+    // No zero discount row, and the VAT stays calculated per line, so the
+    // total is exactly what it was before the coupon was entered.
+    expect(screen.queryByTestId('cart-discount')).not.toBeInTheDocument()
+    expect(screen.getByTestId('cart-vat')).toHaveTextContent('£16.00')
+    expect(screen.getByTestId('cart-total')).toHaveTextContent('£95.99')
+  })
+
+  it('recalculates the discount when the cart quantity changes', async () => {
+    const user = userEvent.setup()
+    renderDialog([item({ quantity: 2 })], 'GB', 20, false, [
+      { code: 'ALL25', discountPercentage: 25, category: null },
+    ])
+
+    await applyCoupon(user, 'ALL25')
+    expect(screen.getByTestId('cart-discount')).toHaveTextContent('-£40.00')
+
+    await user.click(
+      screen.getByRole('button', {
+        name: 'Increase quantity of Aurora Smart Speaker',
+      }),
+    )
+
+    expect(screen.getByTestId('cart-discount')).toHaveTextContent('-£59.99')
+  })
+
+  it('stops applying a category coupon when its products leave the cart', async () => {
+    const user = userEvent.setup()
+    renderDialog(
+      [
+        item(),
+        item({
+          productId: '2',
+          name: 'Emperor Chair',
+          category: 'furniture',
+          prices: { gbpMinor: 12500, eurMinor: null },
+        }),
+      ],
+      'GB',
+      20,
+      false,
+      [
+        {
+          code: 'FURNITURE20',
+          discountPercentage: 20,
+          category: 'furniture',
+        },
+      ],
+    )
+
+    await applyCoupon(user, 'FURNITURE20')
+    expect(screen.getByTestId('cart-discount')).toHaveTextContent('-£25.00')
+
+    await user.click(
+      screen.getByRole('button', { name: 'Remove Emperor Chair from cart' }),
+    )
+
+    expect(
+      screen.getByText(
+        'Discount coupon FURNITURE20 does not apply to any items in your cart.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.queryByTestId('cart-discount')).not.toBeInTheDocument()
+    expect(screen.getByTestId('cart-total')).toHaveTextContent('£95.99')
+  })
+
+  it('reports an unknown coupon code', async () => {
+    const user = userEvent.setup()
+    renderDialog([item()], 'GB', 20, false, [
+      { code: 'ALL25', discountPercentage: 25, category: null },
+    ])
+
+    await user.type(screen.getByLabelText('Discount coupon'), 'NOPE')
+    await user.tab()
+
+    expect(
+      screen.getByText('That discount coupon code is not valid.'),
+    ).toBeInTheDocument()
+    expect(screen.queryByTestId('cart-discount')).not.toBeInTheDocument()
+    expect(screen.getByTestId('cart-total')).toHaveTextContent('£95.99')
   })
 
   it('shows the ex-VAT total while the rate is unavailable', () => {
@@ -169,7 +432,7 @@ describe('CartDialog', () => {
         name: 'Decrease quantity of Aurora Smart Speaker',
       }),
     )
-    expect(onQuantityChange).toHaveBeenCalledWith('1', 1)
+    expect(onQuantityChange).toHaveBeenCalledWith('1', 2)
   })
 
   it('does not let the quantity of a single item go below one', () => {
@@ -281,6 +544,8 @@ describe('CartDialog', () => {
         country="GB"
         vatPercent={20}
         isVatPending={false}
+        appliedCouponCode={null}
+        onAppliedCouponCodeChange={() => {}}
         onClose={() => {}}
         onRemoveItem={() => {}}
         onQuantityChange={() => {}}

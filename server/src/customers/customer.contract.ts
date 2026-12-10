@@ -1,4 +1,5 @@
 import type { CountryCode } from '../common/country.contract.js';
+import type { DiscountCoupon } from './discount-coupon.contract.js';
 
 /**
  * Canonical shape of the customer data returned by the customers API.
@@ -10,6 +11,8 @@ import type { CountryCode } from '../common/country.contract.js';
 export type CustomerCountry = CountryCode;
 export type CustomerCurrency = 'GBP' | 'EUR';
 
+export type { DiscountCoupon } from './discount-coupon.contract.js';
+
 export type Customer = {
   id: string;
   name: string;
@@ -18,4 +21,6 @@ export type Customer = {
   orderCurrency: CustomerCurrency;
   completedOrdersCount: number;
   abandonedOrdersCount: number;
+  /** Coupons the customer can still use. Expired coupons are not returned. */
+  discountCoupons: DiscountCoupon[];
 };

@@ -266,6 +266,33 @@ components:
       required:
         - email
 
+    DiscountCoupon:
+      type: object
+      description: Coupon the signed-in customer can still use and apply in the cart.
+      properties:
+        code:
+          type: string
+          description: Coupon code. Clients match it ignoring case and whitespace.
+          example: ALL25
+        discountPercentage:
+          type: number
+          minimum: 0
+          maximum: 100
+          description: Percentage taken off the eligible products.
+          example: 25
+        category:
+          type: string
+          nullable: true
+          enum:
+            - furniture
+            - electronics
+          description: Category the coupon applies to, or `null` for every product.
+          example: furniture
+      required:
+        - code
+        - discountPercentage
+        - category
+
     Customer:
       type: object
       properties:
@@ -301,6 +328,11 @@ components:
           type: integer
           minimum: 0
           example: 3
+        discountCoupons:
+          type: array
+          description: Coupons the customer can still use. Expired coupons are not returned.
+          items:
+            $ref: '#/components/schemas/DiscountCoupon'
       required:
         - id
         - name
@@ -309,6 +341,7 @@ components:
         - orderCurrency
         - completedOrdersCount
         - abandonedOrdersCount
+        - discountCoupons
 
     VatRate:
       type: object

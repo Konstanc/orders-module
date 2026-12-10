@@ -1,7 +1,10 @@
-import type { Customer } from '../../../server/src/customers/customer.contract'
+import type {
+  Customer,
+  DiscountCoupon,
+} from '../../../server/src/customers/customer.contract'
 
 // The contract lives next to the server so both sides cannot drift apart.
-export type { Customer }
+export type { Customer, DiscountCoupon }
 
 const API_BASE_URL = import.meta.env.VITE_API_URL ?? '/api'
 

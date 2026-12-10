@@ -1,6 +1,7 @@
-import type { Product, ProductPrices } from '../api/products'
+import type { DiscountCoupon } from '../api/customers'
+import type { Category, Product, ProductPrices } from '../api/products'
 import type { CountryCode } from './countries'
-import { getPriceMinorForCountry } from './products'
+import { getPriceMinorForCountry, isProductCategory } from './products'
 
 /**
  * A cart line keeps a snapshot of what the shopper added, so the cart can be
@@ -14,6 +15,11 @@ import { getPriceMinorForCountry } from './products'
 export type CartItem = {
   productId: string
   name: string
+  /**
+   * Snapshot of the product category, used to match category coupons. Carts
+   * saved before categories were snapshotted may not have one.
+   */
+  category?: Category | null
   prices: ProductPrices | null
   quantity: number
   maxQuantity: number
@@ -79,6 +85,7 @@ export function addCartItem(
       {
         productId: product.id,
         name: product.name,
+        category: product.category,
         prices: product.prices,
         quantity: clampQuantity(quantity, maxQuantity),
         maxQuantity,
@@ -93,6 +100,7 @@ export function addCartItem(
           // added (for example its name, price or stock level).
           productId: product.id,
           name: product.name,
+          category: product.category,
           prices: product.prices,
           quantity: clampQuantity(item.quantity + quantity, maxQuantity),
           maxQuantity,
@@ -149,6 +157,77 @@ export function getCartTotalMinor(
   }
 
   return total
+}
+
+/** A coupon is usable when its discount percentage makes sense. */
+export function isUsableDiscountCoupon(coupon: DiscountCoupon): boolean {
+  return (
+    Number.isFinite(coupon.discountPercentage) &&
+    coupon.discountPercentage > 0 &&
+    coupon.discountPercentage <= 100
+  )
+}
+
+/** Coupons the customer can show and apply in the cart. */
+export function getAvailableDiscountCoupons(
+  coupons: readonly DiscountCoupon[] | undefined,
+): DiscountCoupon[] {
+  return (coupons ?? []).filter(isUsableDiscountCoupon)
+}
+
+/** Finds a usable coupon by code, ignoring case and surrounding whitespace. */
+export function findDiscountCoupon(
+  coupons: readonly DiscountCoupon[] | undefined,
+  code: string,
+): DiscountCoupon | null {
+  const normalizedCode = code.trim().toLowerCase()
+
+  if (normalizedCode === '') {
+    return null
+  }
+
+  return (
+    getAvailableDiscountCoupons(coupons).find(
+      (coupon) => coupon.code.trim().toLowerCase() === normalizedCode,
+    ) ?? null
+  )
+}
+
+/** Discount for one cart line, or zero when the coupon does not apply to it. */
+export function getItemDiscountMinor(
+  item: CartItem,
+  country: CountryCode,
+  coupon: Pick<DiscountCoupon, 'category' | 'discountPercentage'>,
+): number {
+  if (coupon.category !== null && item.category !== coupon.category) {
+    return 0
+  }
+
+  const unitPrice = getPriceMinorForCountry(item, country)
+
+  if (unitPrice === null) {
+    return 0
+  }
+
+  return Math.round(
+    (unitPrice * item.quantity * coupon.discountPercentage) / 100,
+  )
+}
+
+/**
+ * Discount amount in minor units, rounded to the nearest minor unit. Summing
+ * the line discounts keeps the total consistent with the amounts shown on the
+ * discounted products.
+ */
+export function getDiscountMinor(
+  items: readonly CartItem[],
+  country: CountryCode,
+  coupon: Pick<DiscountCoupon, 'category' | 'discountPercentage'>,
+): number {
+  return items.reduce(
+    (total, item) => total + getItemDiscountMinor(item, country, coupon),
+    0,
+  )
 }
 
 /** Restores the cart saved in this browser, ignoring anything malformed. */
@@ -247,12 +326,18 @@ function parseMaxQuantity(value: unknown): number {
   return clampQuantity(value)
 }
 
+function parseCategory(value: unknown): Category | null {
+  // Carts saved before categories were snapshotted have no category. They can
+  // still be bought, but only coupons without a category apply to them.
+  return isProductCategory(value) ? value : null
+}
+
 function parseCartItem(value: unknown): CartItem | null {
   if (!isRecord(value)) {
     return null
   }
 
-  const { productId, name, prices, quantity, maxQuantity } = value
+  const { productId, name, category, prices, quantity, maxQuantity } = value
 
   if (
     typeof productId !== 'string' ||
@@ -277,6 +362,7 @@ function parseCartItem(value: unknown): CartItem | null {
   return {
     productId,
     name,
+    category: parseCategory(category),
     prices: parsedPrices,
     quantity: clampQuantity(quantity, parsedMaxQuantity),
     maxQuantity: parsedMaxQuantity,

@@ -29,6 +29,8 @@ function App() {
   )
   const isSignInForOrder = signInReason === 'order'
   const [isCartOpen, setIsCartOpen] = useState(false)
+  // The applied coupon lives here so closing and reopening the cart keeps it.
+  const [appliedCouponCode, setAppliedCouponCode] = useState<string | null>(null)
   const [addedProduct, setAddedProduct] = useState<Product | null>(null)
   const cart = useCart()
   const { data: vatRates, isPending: isVatPending } = useQuery({
@@ -73,19 +75,24 @@ function App() {
       return
     }
 
-    // Placing the order is not implemented yet.
+    // Placing the order is not implemented yet. When it is, send the applied
+    // coupon code (`appliedCouponCode`) and let the server validate it and
+    // recalculate the total: the amounts shown in the cart are display only.
   }
 
   function signIn(nextCustomer: Customer) {
     setCustomer(nextCustomer)
     // A customer's delivery country becomes the storefront's active country.
     changeCountry(nextCustomer.deliveryCountry)
+    // A coupon belongs to the customer who signed in, so start with none.
+    setAppliedCouponCode(null)
     closeSignIn()
   }
 
   function signOut() {
     setCustomer(null)
     setSignInReason(null)
+    setAppliedCouponCode(null)
     // The cart belongs to the signed-in shopper; don't leak it to the next one.
     cart.clear()
   }
@@ -137,10 +144,16 @@ function App() {
           country={country}
           vatPercent={vatPercent}
           isVatPending={isVatPending}
+          discountCoupons={customer?.discountCoupons}
+          appliedCouponCode={appliedCouponCode}
+          onAppliedCouponCodeChange={setAppliedCouponCode}
           onClose={() => setIsCartOpen(false)}
           onRemoveItem={cart.removeItem}
           onQuantityChange={cart.setQuantity}
-          onClear={cart.clear}
+          onClear={() => {
+            cart.clear()
+            setAppliedCouponCode(null)
+          }}
           onPlaceOrder={placeOrder}
         />
       )}

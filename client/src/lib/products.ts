@@ -5,13 +5,22 @@ import {
   type CountryCurrency,
 } from './countries'
 
-export const categoryFilters = [
-  { value: 'all', label: 'All' },
+export const productCategories = [
   { value: 'furniture', label: 'Furniture' },
   { value: 'electronics', label: 'Electronics' },
 ] as const
 
+export const categoryFilters = [
+  { value: 'all', label: 'All' },
+  ...productCategories,
+] as const
+
 export type CategoryFilter = (typeof categoryFilters)[number]['value']
+
+/** Narrows a stored or external value to a published product category. */
+export function isProductCategory(value: unknown): value is Category {
+  return productCategories.some((category) => category.value === value)
+}
 
 /**
  * Compile-time guard: every category published in the API contract must have a

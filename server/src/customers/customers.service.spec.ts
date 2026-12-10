@@ -1,12 +1,13 @@
 import type { SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import type { Database } from '../db/database.module.js';
-import type { Customer } from './customer.contract.js';
+import type { Customer, DiscountCoupon } from './customer.contract.js';
 import { CustomersService } from './customers.service.js';
 
-function createQueryMock(rows: Customer[]) {
+function createQueryMock(rows: Customer[], coupons: DiscountCoupon[] = []) {
   const limit = vi.fn().mockResolvedValue(rows);
-  const where = vi.fn().mockReturnValue({ limit });
+  const orderBy = vi.fn().mockResolvedValue(coupons);
+  const where = vi.fn().mockReturnValue({ limit, orderBy });
   const from = vi.fn().mockReturnValue({ where });
   const select = vi.fn().mockReturnValue({ from });
 
@@ -14,11 +15,12 @@ function createQueryMock(rows: Customer[]) {
     db: { select } as unknown as Database,
     where,
     limit,
+    orderBy,
   };
 }
 
-function getFilter(where: ReturnType<typeof vi.fn>) {
-  const condition = where.mock.calls[0][0] as SQL;
+function getFilter(where: ReturnType<typeof vi.fn>, callIndex = 0) {
+  const condition = where.mock.calls[callIndex][0] as SQL;
   return new PgDialect().sqlToQuery(condition);
 }
 
@@ -30,6 +32,7 @@ const customer: Customer = {
   orderCurrency: 'GBP',
   completedOrdersCount: 2,
   abandonedOrdersCount: 3,
+  discountCoupons: [],
 };
 
 describe('CustomersService', () => {
@@ -40,6 +43,35 @@ describe('CustomersService', () => {
     await expect(service.findByEmail(customer.email)).resolves.toEqual(
       customer,
     );
+  });
+
+  it('returns the customer usable discount coupons', async () => {
+    const coupons: DiscountCoupon[] = [
+      { code: 'ALL25', discountPercentage: 25, category: null },
+    ];
+    const { db } = createQueryMock([customer], coupons);
+    const service = new CustomersService(db);
+
+    await expect(service.findByEmail(customer.email)).resolves.toEqual({
+      ...customer,
+      discountCoupons: coupons,
+    });
+  });
+
+  it('looks up only unexpired coupons for the customer', async () => {
+    const { db, where, orderBy } = createQueryMock([customer]);
+    const service = new CustomersService(db);
+
+    await service.findByEmail(customer.email);
+
+    const filter = getFilter(where, 1);
+    expect(filter.sql).toContain('"discount_coupons"."customer_id" = $1');
+    expect(filter.sql).toContain('"discount_coupons"."expired" = $2');
+    expect(filter.params).toEqual([customer.id, false]);
+
+    // Coupons come back in a stable order, so repeated sign-ins look the same.
+    const orderColumn = orderBy.mock.calls[0][0] as { name: string };
+    expect(orderColumn.name).toBe('code');
   });
 
   it('returns null when the email is unknown', async () => {
