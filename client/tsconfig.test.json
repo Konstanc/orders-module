@@ -8,8 +8,10 @@
     "src/**/*.test.ts",
     "src/**/*.test.tsx",
     "src/test",
+    "../server/src/common/country.contract.ts",
     "../server/src/products/product.contract.ts",
-    "../server/src/customers/customer.contract.ts"
+    "../server/src/customers/customer.contract.ts",
+    "../server/src/vat/vat.contract.ts"
   ],
   "exclude": []
 }

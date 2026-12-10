@@ -14,7 +14,9 @@ const product: Product = {
   prices: { gbpMinor: 7999, eurMinor: 8999 },
 }
 
-function renderDialog(overrides: { quantityInCart?: number } = {}) {
+function renderDialog(
+  overrides: { quantityInCart?: number; vatPercent?: number | null } = {},
+) {
   const handlers = {
     onClose: vi.fn(),
     onViewCart: vi.fn(),
@@ -25,6 +27,9 @@ function renderDialog(overrides: { quantityInCart?: number } = {}) {
       product={product}
       quantityInCart={overrides.quantityInCart ?? 1}
       country="GB"
+      vatPercent={
+        overrides.vatPercent === undefined ? 20 : overrides.vatPercent
+      }
       {...handlers}
     />,
   )
@@ -43,6 +48,26 @@ describe('CartConfirmationDialog', () => {
     expect(screen.getByText('Quantity in cart')).toBeInTheDocument()
     expect(screen.getByText('2')).toBeInTheDocument()
     expect(screen.getByText('£79.99')).toBeInTheDocument()
+  })
+
+  it('shows the price with and without VAT', () => {
+    renderDialog()
+
+    expect(screen.getByText('Price per item (ex VAT)')).toBeInTheDocument()
+    expect(screen.getByText('VAT per item (20%)')).toBeInTheDocument()
+    expect(screen.getByText('£16.00')).toBeInTheDocument()
+    expect(screen.getByText('Price per item (inc VAT)')).toBeInTheDocument()
+    expect(screen.getByText('£95.99')).toBeInTheDocument()
+  })
+
+  it('hides the VAT rows while the rate is unavailable', () => {
+    renderDialog({ vatPercent: null })
+
+    expect(screen.getByText('Price per item (ex VAT)')).toBeInTheDocument()
+    expect(screen.queryByText(/VAT per item \(/)).not.toBeInTheDocument()
+    expect(
+      screen.queryByText('Price per item (inc VAT)'),
+    ).not.toBeInTheDocument()
   })
 
   it('opens the cart', async () => {
@@ -88,11 +113,13 @@ describe('CartConfirmationDialog', () => {
         product={product}
         quantityInCart={1}
         country="IE"
+        vatPercent={23}
         onClose={() => {}}
         onViewCart={() => {}}
       />,
     )
 
     expect(screen.getByText('€89.99')).toBeInTheDocument()
+    expect(screen.getByText('€110.69')).toBeInTheDocument()
   })
 })

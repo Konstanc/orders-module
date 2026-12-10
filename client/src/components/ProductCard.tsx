@@ -5,15 +5,28 @@ import {
   getPriceMinorForCountry,
   hasPriceForCountry,
 } from '../lib/products'
+import { calculateVat } from '../lib/vat'
 
 type ProductCardProps = {
   product: Product
   country: CountryCode
+  vatPercent: number | null
   onAddToCart: (product: Product) => void
 }
 
-function ProductCard({ product, country, onAddToCart }: ProductCardProps) {
+function ProductCard({
+  product,
+  country,
+  vatPercent,
+  onAddToCart,
+}: ProductCardProps) {
   const inStock = product.inStock > 0
+  const priceMinor = getPriceMinorForCountry(product, country)
+  const hasPrice = priceMinor !== null
+  const vatAmounts =
+    priceMinor !== null && vatPercent !== null
+      ? calculateVat(priceMinor, vatPercent)
+      : null
   const canAddToCart =
     (inStock || product.allowSellingWhenOutOfStock) &&
     hasPriceForCountry(product, country)
@@ -34,9 +47,22 @@ function ProductCard({ product, country, onAddToCart }: ProductCardProps) {
       </p>
 
       <div className="mt-4 flex items-end justify-between gap-3 border-t border-gray-100 pt-3">
-        <span className="text-sm font-semibold text-gray-900">
-          {formatPriceMinor(getPriceMinorForCountry(product, country), country)}
-        </span>
+        <div className="flex flex-col">
+          <span className="flex items-baseline gap-1">
+            <span className="text-sm font-semibold text-gray-900">
+              {formatPriceMinor(priceMinor, country)}
+            </span>
+            {hasPrice && (
+              <span className="text-xs text-gray-500">ex VAT</span>
+            )}
+          </span>
+          {vatAmounts !== null && vatPercent !== null && (
+            <span className="mt-0.5 flex items-baseline gap-1 text-xs text-gray-500">
+              <span>{formatPriceMinor(vatAmounts.grossMinor, country)}</span>
+              <span>incl. VAT ({vatPercent}%)</span>
+            </span>
+          )}
+        </div>
         <span
           className={`text-xs ${
             inStock

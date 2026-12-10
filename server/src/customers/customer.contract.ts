@@ -1,3 +1,5 @@
+import type { CountryCode } from '../common/country.contract.js';
+
 /**
  * Canonical shape of the customer data returned by the customers API.
  *
@@ -5,7 +7,7 @@
  * type-only (`import type`) so both sides share one contract without pulling
  * server code into the browser bundle.
  */
-export type CustomerCountry = 'GB' | 'IE';
+export type CustomerCountry = CountryCode;
 export type CustomerCurrency = 'GBP' | 'EUR';
 
 export type Customer = {

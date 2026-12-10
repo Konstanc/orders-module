@@ -1,7 +1,9 @@
+import { useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { Navigate, Route, Routes } from 'react-router-dom'
 import type { Customer } from './api/customers'
 import type { Product } from './api/products'
+import { fetchVatRates } from './api/vat'
 import CartConfirmationDialog from './components/CartConfirmationDialog'
 import CartDialog from './components/CartDialog'
 import Footer from './components/Footer'
@@ -14,6 +16,7 @@ import {
   storeCountry,
   type CountryCode,
 } from './lib/countries'
+import { getVatRatePercent } from './lib/vat'
 import ProductsPage from './pages/ProductsPage'
 
 function App() {
@@ -23,6 +26,11 @@ function App() {
   const [isCartOpen, setIsCartOpen] = useState(false)
   const [addedProduct, setAddedProduct] = useState<Product | null>(null)
   const cart = useCart()
+  const { data: vatRates, isPending: isVatPending } = useQuery({
+    queryKey: ['vat'],
+    queryFn: ({ signal }) => fetchVatRates({ signal }),
+  })
+  const vatPercent = getVatRatePercent(vatRates, country)
 
   function changeCountry(nextCountry: CountryCode) {
     setCountry(nextCountry)
@@ -72,6 +80,7 @@ function App() {
             element={
               <ProductsPage
                 country={country}
+                vatPercent={vatPercent}
                 onAddToCart={addToCart}
               />
             }
@@ -93,6 +102,8 @@ function App() {
         <CartDialog
           items={cart.items}
           country={country}
+          vatPercent={vatPercent}
+          isVatPending={isVatPending}
           onClose={() => setIsCartOpen(false)}
           onRemoveItem={cart.removeItem}
           onQuantityChange={cart.setQuantity}
@@ -105,6 +116,7 @@ function App() {
           product={addedProduct}
           quantityInCart={addedProductQuantity}
           country={country}
+          vatPercent={vatPercent}
           onClose={() => setAddedProduct(null)}
           onViewCart={() => {
             setAddedProduct(null)

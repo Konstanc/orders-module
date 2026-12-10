@@ -22,6 +22,12 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src", "../server/src/products/product.contract.ts", "../server/src/customers/customer.contract.ts"],
+  "include": [
+    "src",
+    "../server/src/common/country.contract.ts",
+    "../server/src/products/product.contract.ts",
+    "../server/src/customers/customer.contract.ts",
+    "../server/src/vat/vat.contract.ts"
+  ],
   "exclude": ["src/**/*.test.ts", "src/**/*.test.tsx", "src/test"]
 }

@@ -15,7 +15,12 @@ function item(overrides: Partial<CartItem> = {}): CartItem {
   }
 }
 
-function renderDialog(items: CartItem[] = [item()], country: 'GB' | 'IE' = 'GB') {
+function renderDialog(
+  items: CartItem[] = [item()],
+  country: 'GB' | 'IE' = 'GB',
+  vatPercent: number | null = country === 'IE' ? 23 : 20,
+  isVatPending = false,
+) {
   const handlers = {
     onClose: vi.fn(),
     onRemoveItem: vi.fn(),
@@ -23,7 +28,15 @@ function renderDialog(items: CartItem[] = [item()], country: 'GB' | 'IE' = 'GB')
     onClear: vi.fn(),
   }
 
-  render(<CartDialog items={items} country={country} {...handlers} />)
+  render(
+    <CartDialog
+      items={items}
+      country={country}
+      vatPercent={vatPercent}
+      isVatPending={isVatPending}
+      {...handlers}
+    />,
+  )
 
   return handlers
 }
@@ -50,14 +63,54 @@ describe('CartDialog', () => {
     expect(screen.getByText('Cedar Coat Stand')).toBeInTheDocument()
     expect(screen.getByText('3 items')).toBeInTheDocument()
     expect(screen.getByText('£79.99 each')).toBeInTheDocument()
-    expect(screen.getByTestId('cart-total')).toHaveTextContent('£218.98')
+    expect(screen.getByTestId('cart-subtotal')).toHaveTextContent('£218.98')
+    expect(screen.getByTestId('cart-vat')).toHaveTextContent('£43.80')
+    expect(screen.getByTestId('cart-total')).toHaveTextContent('£262.78')
+  })
+
+  it('shows the subtotal, VAT and total with VAT', () => {
+    renderDialog([item({ quantity: 2 })])
+
+    expect(screen.getByText('Subtotal (ex VAT)')).toBeInTheDocument()
+    expect(screen.getByTestId('cart-subtotal')).toHaveTextContent('£159.98')
+    expect(screen.getByText('VAT (20%)')).toBeInTheDocument()
+    expect(screen.getByTestId('cart-vat')).toHaveTextContent('£32.00')
+    expect(screen.getByText('Total (inc VAT)')).toBeInTheDocument()
+    expect(screen.getByTestId('cart-total')).toHaveTextContent('£191.98')
+    expect(screen.queryByText(/incl\. VAT \(20%\)/)).not.toBeInTheDocument()
   })
 
   it('shows the total in the selected country currency', () => {
     renderDialog([item({ quantity: 2 })], 'IE')
 
     expect(screen.getByText('€89.99 each')).toBeInTheDocument()
-    expect(screen.getByTestId('cart-total')).toHaveTextContent('€179.98')
+    expect(screen.queryByText('€110.69 each')).not.toBeInTheDocument()
+    expect(screen.getByText('VAT (23%)')).toBeInTheDocument()
+    expect(screen.getByTestId('cart-total')).toHaveTextContent('€221.38')
+  })
+
+  it('shows the ex-VAT total while the rate is unavailable', () => {
+    renderDialog([item()], 'GB', null)
+
+    expect(screen.getByTestId('cart-subtotal')).toHaveTextContent('£79.99')
+    expect(screen.queryByTestId('cart-vat')).not.toBeInTheDocument()
+    expect(screen.queryByText('Total (inc VAT)')).not.toBeInTheDocument()
+    expect(screen.getByText('Total (ex VAT)')).toBeInTheDocument()
+    expect(screen.getByTestId('cart-total')).toHaveTextContent('£79.99')
+    expect(
+      screen.getByText('VAT is unavailable, so the total excludes it.'),
+    ).toBeInTheDocument()
+  })
+
+  it('shows a loading total while the rate is being fetched', () => {
+    renderDialog([item()], 'GB', null, true)
+
+    expect(screen.getByTestId('cart-subtotal')).toHaveTextContent('£79.99')
+    expect(screen.queryByTestId('cart-vat')).not.toBeInTheDocument()
+    expect(screen.getByText('Calculating VAT…')).toBeInTheDocument()
+    expect(screen.queryByText(/VAT is unavailable/)).not.toBeInTheDocument()
+    expect(screen.getByText('Total')).toBeInTheDocument()
+    expect(screen.getByTestId('cart-total')).toHaveTextContent('—')
   })
 
   it('keeps lines without a price for the country out of the total', () => {
@@ -74,7 +127,7 @@ describe('CartDialog', () => {
     )
 
     expect(screen.getByText('Not available in Ireland')).toBeInTheDocument()
-    expect(screen.getByTestId('cart-total')).toHaveTextContent('€89.99')
+    expect(screen.getByTestId('cart-total')).toHaveTextContent('€110.69')
     expect(
       screen.getByText(
         'Items not available in Ireland are excluded from the total.',
@@ -181,6 +234,8 @@ describe('CartDialog', () => {
       <CartDialog
         items={[]}
         country="GB"
+        vatPercent={20}
+        isVatPending={false}
         onClose={() => {}}
         onRemoveItem={() => {}}
         onQuantityChange={() => {}}

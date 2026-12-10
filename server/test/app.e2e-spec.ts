@@ -5,7 +5,7 @@ import { App } from 'supertest/types.js';
 import { AppModule } from './../src/app.module.js';
 import { configureApp } from './../src/app.setup.js';
 
-describe('AppController (e2e)', () => {
+describe('App (e2e)', () => {
   let app: INestApplication<App>;
 
   beforeEach(async () => {
@@ -23,6 +23,26 @@ describe('AppController (e2e)', () => {
       .get('/api')
       .expect(200)
       .expect('Hello World!');
+  });
+
+  it('/api/vat (GET)', async () => {
+    const response = await request(app.getHttpServer())
+      .get('/api/vat')
+      .expect(200);
+
+    expect(response.body).toHaveLength(2);
+    expect(response.body).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          country: 'GB',
+          ratePercent: expect.any(Number),
+        }),
+        expect.objectContaining({
+          country: 'IE',
+          ratePercent: expect.any(Number),
+        }),
+      ]),
+    );
   });
 
   afterEach(async () => {

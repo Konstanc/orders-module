@@ -9,6 +9,7 @@ import {
   ProductsApiError,
   type Product,
 } from '../api/products'
+import { fetchVatRates } from '../api/vat'
 
 vi.mock('../api/products', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../api/products')>()
@@ -16,6 +17,15 @@ vi.mock('../api/products', async (importOriginal) => {
   return {
     ...actual,
     fetchProducts: vi.fn(),
+  }
+})
+
+vi.mock('../api/vat', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../api/vat')>()
+
+  return {
+    ...actual,
+    fetchVatRates: vi.fn(),
   }
 })
 
@@ -107,6 +117,10 @@ function renderProductsPage(entry = '/products') {
 
 beforeEach(() => {
   vi.mocked(fetchProducts).mockResolvedValue(products)
+  vi.mocked(fetchVatRates).mockResolvedValue([
+    { country: 'GB', ratePercent: 20 },
+    { country: 'IE', ratePercent: 23 },
+  ])
 })
 
 describe('ProductsPage data loading', () => {
@@ -254,6 +268,24 @@ describe('ProductsPage country pricing', () => {
     expect(screen.getByText('£79.99')).toBeInTheDocument()
     expect(screen.getByText('£125.00')).toBeInTheDocument()
     expect(screen.queryByText(/€/)).not.toBeInTheDocument()
+  })
+
+  it('shows the price with and without the selected country VAT', async () => {
+    const user = userEvent.setup()
+    renderProductsPage()
+
+    await screen.findByText('Aurora Smart Speaker')
+
+    expect(screen.getByText('£95.99')).toBeInTheDocument()
+    expect(screen.getAllByText('incl. VAT (20%)').length).toBeGreaterThan(0)
+
+    await user.click(
+      screen.getByRole('button', { name: 'Country: United Kingdom' }),
+    )
+    await user.click(screen.getByRole('option', { name: 'Ireland' }))
+
+    expect(screen.getByText('€110.69')).toBeInTheDocument()
+    expect(screen.getAllByText('incl. VAT (23%)').length).toBeGreaterThan(0)
   })
 
   it('shows only EUR prices when IE is selected', async () => {

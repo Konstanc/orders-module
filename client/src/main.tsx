@@ -5,6 +5,12 @@ import { BrowserRouter } from 'react-router-dom'
 import './index.css'
 import App from './App.tsx'
 import { ProductsApiError } from './api/products'
+import { VatApiError } from './api/vat'
+
+/** API errors carry an HTTP status, so callers can tell retryable failures apart. */
+function isApiError(error: unknown): error is ProductsApiError | VatApiError {
+  return error instanceof ProductsApiError || error instanceof VatApiError
+}
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -13,8 +19,7 @@ const queryClient = new QueryClient({
       // Retry once, but only for failures that can plausibly recover. A 4xx
       // means the request itself is wrong, so retrying just delays the error.
       retry: (failureCount, error) =>
-        failureCount < 1 &&
-        (!(error instanceof ProductsApiError) || error.status >= 500),
+        failureCount < 1 && (!isApiError(error) || error.status >= 500),
     },
   },
 })

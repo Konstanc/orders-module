@@ -4,7 +4,8 @@ info:
   title: Orders Module API
   description: |
     REST API for the orders module. It exposes the product catalogue together
-    with current prices from the price list, and a demo customer sign-in.
+    with current prices from the price list, the VAT rates used for pricing,
+    and a demo customer sign-in.
   version: 1.0.0
   license:
     name: UNLICENSED
@@ -20,6 +21,8 @@ tags:
     description: Product catalogue and prices
   - name: Customers
     description: Demo customer sign-in
+  - name: VAT
+    description: VAT rates per delivery country
 
 paths:
   /products:
@@ -107,6 +110,34 @@ paths:
                 statusCode: 400
                 message: Validation failed (boolean string is expected)
                 error: Bad Request
+
+  /vat:
+    get:
+      operationId: findAllVatRates
+      summary: List VAT rates
+      description: |
+        Returns the standard VAT rate for every country the storefront
+        delivers to. Prices from the product catalogue are net prices, so the
+        rate is applied on top of them to show VAT-inclusive prices.
+
+        The demo hardcodes the rates; a real store would source them from a
+        tax service and update them when legislation changes.
+      tags:
+        - VAT
+      responses:
+        '200':
+          description: VAT rates for every supported country.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/VatRate'
+              example:
+                - country: GB
+                  ratePercent: 20
+                - country: IE
+                  ratePercent: 23
 
   /customers/login:
     post:
@@ -278,6 +309,25 @@ components:
         - orderCurrency
         - completedOrdersCount
         - abandonedOrdersCount
+
+    VatRate:
+      type: object
+      properties:
+        country:
+          type: string
+          enum:
+            - GB
+            - IE
+          description: Country the rate applies to.
+          example: GB
+        ratePercent:
+          type: number
+          minimum: 0
+          description: VAT rate as a percentage, e.g. `20` means 20%.
+          example: 20
+      required:
+        - country
+        - ratePercent
 
     Error:
       type: object

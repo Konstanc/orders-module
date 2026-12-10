@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { loginCustomer, type Customer } from './api/customers'
 import { fetchProducts, type Product } from './api/products'
+import { fetchVatRates } from './api/vat'
 import { CART_STORAGE_KEY, storeCart } from './lib/cart'
 
 vi.mock('./api/products', async (importOriginal) => {
@@ -23,6 +24,15 @@ vi.mock('./api/customers', async (importOriginal) => {
   return {
     ...actual,
     loginCustomer: vi.fn(),
+  }
+})
+
+vi.mock('./api/vat', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./api/vat')>()
+
+  return {
+    ...actual,
+    fetchVatRates: vi.fn(),
   }
 })
 
@@ -55,6 +65,12 @@ function renderApp() {
 beforeEach(() => {
   vi.mocked(fetchProducts).mockReset().mockResolvedValue([])
   vi.mocked(loginCustomer).mockReset().mockResolvedValue(customer)
+  vi.mocked(fetchVatRates)
+    .mockReset()
+    .mockResolvedValue([
+      { country: 'GB', ratePercent: 20 },
+      { country: 'IE', ratePercent: 23 },
+    ])
 })
 
 describe('App sign in', () => {
@@ -166,9 +182,41 @@ describe('App shopping cart', () => {
     expect(
       within(dialog).getByText('Aurora Smart Speaker'),
     ).toBeInTheDocument()
-    expect(within(dialog).getByTestId('cart-total')).toHaveTextContent(
+    expect(within(dialog).getByTestId('cart-subtotal')).toHaveTextContent(
       '£79.99',
     )
+    expect(within(dialog).getByTestId('cart-vat')).toHaveTextContent('£16.00')
+    expect(within(dialog).getByTestId('cart-total')).toHaveTextContent(
+      '£95.99',
+    )
+  })
+
+  it('falls back to an ex-VAT total when VAT rates fail to load', async () => {
+    const user = userEvent.setup()
+    vi.mocked(fetchVatRates).mockRejectedValue(new Error('VAT unavailable'))
+    storeCart([
+      {
+        productId: '1',
+        name: 'Aurora Smart Speaker',
+        prices: { gbpMinor: 7999, eurMinor: 8999 },
+        quantity: 1,
+        maxQuantity: 10,
+      },
+    ])
+    renderApp()
+
+    await user.click(
+      screen.getByRole('button', { name: 'Shopping cart, 1 item' }),
+    )
+
+    const dialog = screen.getByRole('dialog', { name: 'Shopping cart' })
+
+    expect(
+      await within(dialog).findByText(
+        'VAT is unavailable, so the total excludes it.',
+      ),
+    ).toBeInTheDocument()
+    expect(within(dialog).getByTestId('cart-total')).toHaveTextContent('£79.99')
   })
 
   it('returns focus to the product after viewing the cart from the confirmation', async () => {
@@ -274,7 +322,7 @@ describe('App shopping cart', () => {
       screen.getByRole('button', { name: 'Shopping cart, 2 items' }),
     ).toBeInTheDocument()
     expect(within(dialog).getByTestId('cart-total')).toHaveTextContent(
-      '£159.98',
+      '£191.98',
     )
 
     await user.click(within(dialog).getByRole('button', { name: 'Clear cart' }))

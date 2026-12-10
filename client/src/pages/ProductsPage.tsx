@@ -21,9 +21,11 @@ import {
 
 function ProductsPage({
   country,
+  vatPercent,
   onAddToCart,
 }: {
   country: CountryCode
+  vatPercent: number | null
   onAddToCart: (product: Product) => void
 }) {
   const {
@@ -227,6 +229,7 @@ function ProductsPage({
           {visibleProducts.map((product) => (
             <ProductCard
               key={product.id}
+              vatPercent={vatPercent}
               product={product}
               country={country}
               onAddToCart={onAddToCart}

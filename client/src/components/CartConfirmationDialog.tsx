@@ -5,12 +5,14 @@ import {
   formatPriceMinor,
   getPriceMinorForCountry,
 } from '../lib/products'
+import { calculateVat } from '../lib/vat'
 import ModalDialog from './ModalDialog'
 
 type CartConfirmationDialogProps = {
   product: Product
   quantityInCart: number
   country: CountryCode
+  vatPercent: number | null
   onClose: () => void
   onViewCart: () => void
 }
@@ -19,10 +21,16 @@ function CartConfirmationDialog({
   product,
   quantityInCart,
   country,
+  vatPercent,
   onClose,
   onViewCart,
 }: CartConfirmationDialogProps) {
   const titleId = useId()
+  const priceMinor = getPriceMinorForCountry(product, country)
+  const vatAmounts =
+    priceMinor !== null && vatPercent !== null
+      ? calculateVat(priceMinor, vatPercent)
+      : null
 
   return (
     <ModalDialog labelledBy={titleId} onClose={onClose}>
@@ -49,16 +57,30 @@ function CartConfirmationDialog({
         </button>
       </div>
 
+      {/* Unit price breakdown, with VAT shown separately. */}
       <dl className="rounded border border-gray-200 bg-gray-50 px-3 py-2 text-sm">
         <div className="flex items-center justify-between gap-3">
-          <dt className="text-gray-600">Price</dt>
+          <dt className="text-gray-600">Price per item (ex VAT)</dt>
           <dd className="font-semibold text-gray-900">
-            {formatPriceMinor(
-              getPriceMinorForCountry(product, country),
-              country,
-            )}
+            {formatPriceMinor(priceMinor, country)}
           </dd>
         </div>
+        {vatAmounts !== null && vatPercent !== null && (
+          <>
+            <div className="mt-1 flex items-center justify-between gap-3">
+              <dt className="text-gray-600">VAT per item ({vatPercent}%)</dt>
+              <dd className="font-semibold text-gray-900">
+                {formatPriceMinor(vatAmounts.vatMinor, country)}
+              </dd>
+            </div>
+            <div className="mt-1 flex items-center justify-between gap-3">
+              <dt className="text-gray-600">Price per item (inc VAT)</dt>
+              <dd className="font-semibold text-gray-900">
+                {formatPriceMinor(vatAmounts.grossMinor, country)}
+              </dd>
+            </div>
+          </>
+        )}
         <div className="mt-1 flex items-center justify-between gap-3">
           <dt className="text-gray-600">Quantity in cart</dt>
           <dd className="font-semibold text-gray-900">{quantityInCart}</dd>

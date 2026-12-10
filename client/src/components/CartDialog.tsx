@@ -9,11 +9,14 @@ import {
   formatPriceMinor,
   getPriceMinorForCountry,
 } from '../lib/products'
+import { calculateVat } from '../lib/vat'
 import ModalDialog from './ModalDialog'
 
 type CartDialogProps = {
   items: readonly CartItem[]
   country: CountryCode
+  vatPercent: number | null
+  isVatPending: boolean
   onClose: () => void
   onRemoveItem: (productId: string) => void
   onQuantityChange: (productId: string, quantity: number) => void
@@ -23,6 +26,8 @@ type CartDialogProps = {
 function CartDialog({
   items,
   country,
+  vatPercent,
+  isVatPending,
   onClose,
   onRemoveItem,
   onQuantityChange,
@@ -31,6 +36,27 @@ function CartDialog({
   const titleId = useId()
   const itemCount = getCartItemCount(items)
   const totalMinor = getCartTotalMinor(items, country)
+  // Sum the VAT of each line so the total matches the line prices shown below.
+  const totalVatMinor =
+    vatPercent === null
+      ? null
+      : items.reduce((total, item) => {
+          const unitPriceMinor = getPriceMinorForCountry(item, country)
+
+          return unitPriceMinor === null
+            ? total
+            : total +
+                calculateVat(unitPriceMinor * item.quantity, vatPercent)
+                  .vatMinor
+        }, 0)
+  const totalVatAmounts =
+    totalVatMinor === null
+      ? null
+      : {
+          netMinor: totalMinor,
+          vatMinor: totalVatMinor,
+          grossMinor: totalMinor + totalVatMinor,
+        }
   const countryName = getCountryName(country)
   const pricedLineCount = items.filter(
     (item) => getPriceMinorForCountry(item, country) !== null,
@@ -102,11 +128,18 @@ function CartDialog({
                     <p className="truncate text-sm font-medium text-gray-900">
                       {item.name}
                     </p>
-                    <p className="mt-0.5 text-xs text-gray-500">
-                      {unitPriceMinor === null
-                        ? `Not available in ${countryName}`
-                        : `${formatPriceMinor(unitPriceMinor, country)} each`}
-                    </p>
+                    {unitPriceMinor === null ? (
+                      <p className="mt-0.5 text-xs text-gray-500">
+                        Not available in {countryName}
+                      </p>
+                    ) : (
+                      <p className="mt-0.5 flex items-baseline gap-1 text-xs text-gray-500">
+                        <span>
+                          {formatPriceMinor(unitPriceMinor, country)} each
+                        </span>
+                        <span>ex VAT</span>
+                      </p>
+                    )}
                   </div>
 
                   <div className="flex items-center justify-between gap-3 sm:justify-end">
@@ -138,11 +171,17 @@ function CartDialog({
                       </button>
                     </div>
 
-                    <span className="w-20 text-right text-sm font-semibold text-gray-900">
-                      {linePriceMinor === null
-                        ? 'Not available'
-                        : formatPriceMinor(linePriceMinor, country)}
-                    </span>
+                    <div className="w-24 text-right">
+                      {linePriceMinor === null ? (
+                        <span className="text-sm font-semibold text-gray-900">
+                          Not available
+                        </span>
+                      ) : (
+                        <span className="block text-sm font-semibold text-gray-900">
+                          {formatPriceMinor(linePriceMinor, country)}
+                        </span>
+                      )}
+                    </div>
 
                     <button
                       type="button"
@@ -158,17 +197,75 @@ function CartDialog({
             })}
           </ul>
 
-          <div className="mt-3 flex items-center justify-between border-t border-gray-200 pt-3">
-            <span className="text-sm font-medium text-gray-900">Total</span>
-            <span
-              data-testid="cart-total"
-              className="text-right text-sm font-semibold text-gray-900"
-            >
-              {totalUnavailable
-                ? `Not available in ${countryName}`
-                : formatPriceMinor(totalMinor, country)}
-            </span>
+          <div className="mt-3 border-t border-gray-200 pt-3">
+            {totalUnavailable ? (
+              <div className="flex items-center justify-between">
+                <span className="text-sm font-medium text-gray-900">
+                  Total
+                </span>
+                <span
+                  data-testid="cart-total"
+                  className="text-right text-sm font-semibold text-gray-900"
+                >
+                  Not available in {countryName}
+                </span>
+              </div>
+            ) : (
+              <>
+                <div className="flex items-center justify-between">
+                  <span className="text-sm text-gray-600">
+                    Subtotal (ex VAT)
+                  </span>
+                  <span
+                    data-testid="cart-subtotal"
+                    className="text-right text-sm font-medium text-gray-900"
+                  >
+                    {formatPriceMinor(totalMinor, country)}
+                  </span>
+                </div>
+                {totalVatAmounts !== null && vatPercent !== null && (
+                  <div className="mt-1 flex items-center justify-between">
+                    <span className="text-sm text-gray-600">
+                      VAT ({vatPercent}%)
+                    </span>
+                    <span
+                      data-testid="cart-vat"
+                      className="text-right text-sm font-medium text-gray-900"
+                    >
+                      {formatPriceMinor(totalVatAmounts.vatMinor, country)}
+                    </span>
+                  </div>
+                )}
+                <div className="mt-1 flex items-center justify-between border-t border-gray-100 pt-1">
+                  <span className="text-sm font-semibold text-gray-900">
+                    {totalVatAmounts !== null
+                      ? 'Total (inc VAT)'
+                      : isVatPending
+                        ? 'Total'
+                        : 'Total (ex VAT)'}
+                  </span>
+                  <span
+                    data-testid="cart-total"
+                    className="text-right text-base font-semibold text-gray-900"
+                  >
+                    {totalVatAmounts !== null
+                      ? formatPriceMinor(totalVatAmounts.grossMinor, country)
+                      : isVatPending
+                        ? '—'
+                        : formatPriceMinor(totalMinor, country)}
+                  </span>
+                </div>
+              </>
+            )}
           </div>
+
+          {vatPercent === null && !totalUnavailable && (
+            <p className="mt-2 text-xs text-gray-500">
+              {isVatPending
+                ? 'Calculating VAT…'
+                : 'VAT is unavailable, so the total excludes it.'}
+            </p>
+          )}
 
           {hasUnpricedLines && !totalUnavailable && (
             <p className="mt-2 text-xs text-gray-500">
