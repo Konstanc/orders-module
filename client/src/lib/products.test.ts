@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest'
 import type { Product } from '../api/products'
 import {
   compareProducts,
-  EUR_TO_GBP_RATE,
   filterProductsByCategory,
   getActiveCategory,
   getActiveSort,
-  getSortPriceMinor,
+  getPriceMinorForCountry,
+  hasPriceForCountry,
   isCategoryFilter,
   isSortOption,
   sortProducts,
@@ -55,48 +55,90 @@ describe('URL parameter guards', () => {
   })
 })
 
-describe('getSortPriceMinor', () => {
-  it('returns null when there is no price', () => {
-    expect(getSortPriceMinor(product('none', null))).toBeNull()
+describe('getPriceMinorForCountry', () => {
+  it('returns the price in the selected currency', () => {
+    const item = product('Both', { gbpMinor: 1000, eurMinor: 1200 })
+
+    expect(getPriceMinorForCountry(item, 'GB')).toBe(1000)
+    expect(getPriceMinorForCountry(item, 'IE')).toBe(1200)
+  })
+
+  it('returns null when the selected currency is missing', () => {
     expect(
-      getSortPriceMinor(product('empty', { gbpMinor: null, eurMinor: null })),
+      getPriceMinorForCountry(
+        product('GBP only', { gbpMinor: 1000, eurMinor: null }),
+        'IE',
+      ),
+    ).toBeNull()
+    expect(
+      getPriceMinorForCountry(
+        product('EUR only', { gbpMinor: null, eurMinor: 1200 }),
+        'GB',
+      ),
     ).toBeNull()
   })
 
-  it('prefers GBP when both currencies are present', () => {
-    expect(
-      getSortPriceMinor(product('both', { gbpMinor: 1000, eurMinor: 2000 })),
-    ).toBe(1000)
+  it('returns null when the product has no prices at all', () => {
+    expect(getPriceMinorForCountry(product('None', null), 'GB')).toBeNull()
+    expect(getPriceMinorForCountry(product('None', null), 'IE')).toBeNull()
   })
+})
 
-  it('converts EUR-only prices to comparable GBP minor units', () => {
+describe('hasPriceForCountry', () => {
+  it('tells whether the product can be shown for the country', () => {
+    const item = product('Both', { gbpMinor: 1000, eurMinor: 1200 })
+
+    expect(hasPriceForCountry(item, 'GB')).toBe(true)
+    expect(hasPriceForCountry(item, 'IE')).toBe(true)
     expect(
-      getSortPriceMinor(product('eur', { gbpMinor: null, eurMinor: 8900 })),
-    ).toBe(Math.round(8900 * EUR_TO_GBP_RATE))
-  })
-
-  it('keeps a zero price instead of treating it as missing', () => {
-    expect(getSortPriceMinor(product('free', { gbpMinor: 0, eurMinor: null }))).toBe(0)
+      hasPriceForCountry(
+        product('GBP only', { gbpMinor: 1000, eurMinor: null }),
+        'IE',
+      ),
+    ).toBe(false)
   })
 })
 
 describe('compareProducts', () => {
-  it('orders mixed-currency prices by their GBP equivalent', () => {
-    const gbpOnly = product('GBP only', { gbpMinor: 10000, eurMinor: null })
-    const eurOnly = product('EUR only', { gbpMinor: null, eurMinor: 5000 })
+  it('orders by the price of the selected country', () => {
+    const sterlingHeavy = product('Sterling heavy', {
+      gbpMinor: 6000,
+      eurMinor: 9000,
+    })
+    const euroHeavy = product('Euro heavy', { gbpMinor: 7000, eurMinor: 8000 })
 
-    expect(compareProducts(gbpOnly, eurOnly, 'price-asc')).toBeGreaterThan(0)
-    expect(compareProducts(eurOnly, gbpOnly, 'price-asc')).toBeLessThan(0)
+    expect(
+      compareProducts(sterlingHeavy, euroHeavy, 'price-asc', 'GB'),
+    ).toBeLessThan(0)
+    expect(
+      compareProducts(sterlingHeavy, euroHeavy, 'price-asc', 'IE'),
+    ).toBeGreaterThan(0)
   })
 
-  it('sorts products without a price last in both directions', () => {
-    const priced = product('Priced', { gbpMinor: 1000, eurMinor: null })
+  it('only compares prices in the selected currency', () => {
+    const gbpOnly = product('GBP only', { gbpMinor: 1000, eurMinor: null })
+    const eurOnly = product('EUR only', { gbpMinor: null, eurMinor: 1200 })
+
+    expect(compareProducts(gbpOnly, eurOnly, 'price-asc', 'GB')).toBeLessThan(0)
+    expect(compareProducts(gbpOnly, eurOnly, 'price-asc', 'IE')).toBeGreaterThan(
+      0,
+    )
+  })
+
+  it('sorts products without a price in the selected currency last', () => {
+    const priced = product('Priced', { gbpMinor: 1000, eurMinor: 1200 })
     const unpriced = product('Unpriced', null)
 
-    expect(compareProducts(priced, unpriced, 'price-asc')).toBeLessThan(0)
-    expect(compareProducts(unpriced, priced, 'price-asc')).toBeGreaterThan(0)
-    expect(compareProducts(priced, unpriced, 'price-desc')).toBeLessThan(0)
-    expect(compareProducts(unpriced, priced, 'price-desc')).toBeGreaterThan(0)
+    expect(compareProducts(priced, unpriced, 'price-asc', 'GB')).toBeLessThan(0)
+    expect(compareProducts(unpriced, priced, 'price-asc', 'GB')).toBeGreaterThan(
+      0,
+    )
+    expect(compareProducts(priced, unpriced, 'price-desc', 'IE')).toBeLessThan(
+      0,
+    )
+    expect(
+      compareProducts(unpriced, priced, 'price-desc', 'IE'),
+    ).toBeGreaterThan(0)
   })
 })
 
@@ -108,24 +150,34 @@ describe('sortProducts', () => {
   ]
 
   it('sorts by name', () => {
-    expect(sortProducts(items, 'name-desc').map((item) => item.name)).toEqual([
-      'Gamma',
-      'Beta',
-      'Alpha',
-    ])
+    expect(
+      sortProducts(items, 'name-desc', 'GB').map((item) => item.name),
+    ).toEqual(['Gamma', 'Beta', 'Alpha'])
   })
 
   it('sorts by price with unpriced products last', () => {
-    expect(sortProducts(items, 'price-asc').map((item) => item.name)).toEqual([
-      'Beta',
-      'Alpha',
-      'Gamma',
-    ])
+    expect(
+      sortProducts(items, 'price-asc', 'GB').map((item) => item.name),
+    ).toEqual(['Beta', 'Alpha', 'Gamma'])
+  })
+
+  it('sorts by the price of the selected country', () => {
+    const prices = [
+      product('Sterling heavy', { gbpMinor: 6000, eurMinor: 9000 }),
+      product('Euro heavy', { gbpMinor: 7000, eurMinor: 8000 }),
+    ]
+
+    expect(
+      sortProducts(prices, 'price-asc', 'GB').map((item) => item.name),
+    ).toEqual(['Sterling heavy', 'Euro heavy'])
+    expect(
+      sortProducts(prices, 'price-asc', 'IE').map((item) => item.name),
+    ).toEqual(['Euro heavy', 'Sterling heavy'])
   })
 
   it('does not mutate the source array', () => {
     const source = items.slice()
-    sortProducts(items, 'price-desc')
+    sortProducts(items, 'price-desc', 'GB')
 
     expect(items).toEqual(source)
   })

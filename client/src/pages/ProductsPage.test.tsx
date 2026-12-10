@@ -69,6 +69,15 @@ const catalogue: Product[] = [
     category: 'electronics',
     prices: null,
   },
+  {
+    id: '6',
+    name: 'Cedar Coat Stand',
+    shortDescription: 'Tall cedar coat stand with six rounded pegs.',
+    inStock: 10,
+    allowSellingWhenOutOfStock: false,
+    category: 'furniture',
+    prices: { gbpMinor: null, eurMinor: 5900 },
+  },
 ]
 
 function LocationProbe() {
@@ -144,13 +153,21 @@ describe('ProductsPage data loading', () => {
     expect(screen.queryByText('Could not load products.')).not.toBeInTheDocument()
   })
 
-  it('marks out-of-stock products and products without a price', async () => {
+  it('marks out-of-stock products and hides products without a price', async () => {
     vi.mocked(fetchProducts).mockResolvedValueOnce(catalogue)
     renderProductsPage()
 
-    expect(await screen.findByText('Nimbus Mechanical Keyboard')).toBeInTheDocument()
+    expect(
+      await screen.findByText('Nimbus Mechanical Keyboard'),
+    ).toBeInTheDocument()
     expect(screen.getByText('Out of stock')).toBeInTheDocument()
-    expect(screen.getByText('Price on request')).toBeInTheDocument()
+    expect(
+      screen.queryByText('Volt Portable Power Bank'),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByText('Cedar Coat Stand'),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText('Price on request')).not.toBeInTheDocument()
   })
 })
 
@@ -225,6 +242,80 @@ describe('ProductsPage category filter', () => {
     expect(
       await screen.findByText('No products in this category.'),
     ).toBeInTheDocument()
+  })
+})
+
+describe('ProductsPage country pricing', () => {
+  it('shows only GBP prices when GB is selected', async () => {
+    renderProductsPage()
+
+    await screen.findByText('Aurora Smart Speaker')
+
+    expect(screen.getByText('£79.99')).toBeInTheDocument()
+    expect(screen.getByText('£125.00')).toBeInTheDocument()
+    expect(screen.queryByText(/€/)).not.toBeInTheDocument()
+  })
+
+  it('shows only EUR prices when IE is selected', async () => {
+    const user = userEvent.setup()
+    renderProductsPage()
+
+    await screen.findByText('Aurora Smart Speaker')
+    await user.click(
+      screen.getByRole('button', { name: 'Country: United Kingdom' }),
+    )
+    await user.click(screen.getByRole('option', { name: 'Ireland' }))
+
+    expect(screen.getByText('€89.99')).toBeInTheDocument()
+    expect(screen.queryByText(/£/)).not.toBeInTheDocument()
+  })
+
+  it('hides products without a price for the selected country', async () => {
+    const user = userEvent.setup()
+    vi.mocked(fetchProducts).mockResolvedValueOnce(catalogue)
+    renderProductsPage()
+
+    expect(
+      await screen.findByText('Nimbus Mechanical Keyboard'),
+    ).toBeInTheDocument()
+    expect(visibleProductNames()).toEqual([
+      'Aurora Smart Speaker',
+      "Emperor's Chair",
+      'Modular Corner Sofa',
+      'Nimbus Mechanical Keyboard',
+    ])
+
+    await user.click(
+      screen.getByRole('button', { name: 'Country: United Kingdom' }),
+    )
+    await user.click(screen.getByRole('option', { name: 'Ireland' }))
+
+    expect(visibleProductNames()).toEqual([
+      'Aurora Smart Speaker',
+      'Cedar Coat Stand',
+      'Modular Corner Sofa',
+      'Nimbus Mechanical Keyboard',
+    ])
+    expect(screen.getByText('€59.00')).toBeInTheDocument()
+  })
+
+  it('shows an empty state when no product is priced for the country', async () => {
+    const user = userEvent.setup()
+    vi.mocked(fetchProducts).mockResolvedValueOnce([products[0]])
+    renderProductsPage()
+
+    await screen.findByText("Emperor's Chair")
+    await user.click(
+      screen.getByRole('button', { name: 'Country: United Kingdom' }),
+    )
+    await user.click(screen.getByRole('option', { name: 'Ireland' }))
+
+    expect(
+      screen.getByText('No products available for Ireland.'),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByText("Emperor's Chair"),
+    ).not.toBeInTheDocument()
   })
 })
 
@@ -322,16 +413,48 @@ describe('ProductsPage sorting', () => {
     ])
   })
 
-  it('sorts products without a price last in both directions', async () => {
-    const user = userEvent.setup()
+  it('omits products without a price from the sorted list', async () => {
     vi.mocked(fetchProducts).mockResolvedValueOnce(catalogue)
     renderProductsPage('/products?sort=price-asc')
 
-    await screen.findByText('Volt Portable Power Bank')
-    expect(visibleProductNames().at(-1)).toBe('Volt Portable Power Bank')
+    await screen.findByText('Aurora Smart Speaker')
 
-    await user.selectOptions(screen.getByLabelText('Sort'), 'price-desc')
+    expect(visibleProductNames()).not.toContain('Volt Portable Power Bank')
+  })
 
-    expect(visibleProductNames().at(-1)).toBe('Volt Portable Power Bank')
+  it('sorts by the price of the selected country', async () => {
+    const user = userEvent.setup()
+    vi.mocked(fetchProducts).mockResolvedValueOnce([
+      {
+        id: '7',
+        name: 'Sterling Heavy',
+        shortDescription: 'Costs more in euros than in pounds.',
+        inStock: 10,
+        allowSellingWhenOutOfStock: false,
+        category: 'furniture',
+        prices: { gbpMinor: 6000, eurMinor: 9000 },
+      },
+      {
+        id: '8',
+        name: 'Euro Heavy',
+        shortDescription: 'Costs more in pounds than in euros.',
+        inStock: 10,
+        allowSellingWhenOutOfStock: false,
+        category: 'furniture',
+        prices: { gbpMinor: 7000, eurMinor: 8000 },
+      },
+    ])
+    renderProductsPage('/products?sort=price-asc')
+
+    await screen.findByText('Sterling Heavy')
+
+    expect(visibleProductNames()).toEqual(['Sterling Heavy', 'Euro Heavy'])
+
+    await user.click(
+      screen.getByRole('button', { name: 'Country: United Kingdom' }),
+    )
+    await user.click(screen.getByRole('option', { name: 'Ireland' }))
+
+    expect(visibleProductNames()).toEqual(['Euro Heavy', 'Sterling Heavy'])
   })
 })

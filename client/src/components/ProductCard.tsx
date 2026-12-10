@@ -1,35 +1,40 @@
 import type { Product } from '../api/products'
+import { getCountry, type CountryCode } from '../lib/countries'
+import { getPriceMinorForCountry } from '../lib/products'
 
-const gbpFormatter = new Intl.NumberFormat('en-GB', {
-  style: 'currency',
-  currency: 'GBP',
-})
+const priceFormatters = new Map<CountryCode, Intl.NumberFormat>()
 
-const eurFormatter = new Intl.NumberFormat('en-GB', {
-  style: 'currency',
-  currency: 'EUR',
-})
+function getPriceFormatter(country: CountryCode) {
+  const cached = priceFormatters.get(country)
 
-function formatPrices(product: Product) {
-  if (!product.prices) {
-    return 'Price on request'
+  if (cached) {
+    return cached
   }
 
-  const { gbpMinor, eurMinor } = product.prices
-  const parts: string[] = []
+  const { locale, currency } = getCountry(country)
+  const formatter = new Intl.NumberFormat(locale, {
+    style: 'currency',
+    currency,
+  })
 
-  if (gbpMinor !== null) {
-    parts.push(gbpFormatter.format(gbpMinor / 100))
-  }
-
-  if (eurMinor !== null) {
-    parts.push(eurFormatter.format(eurMinor / 100))
-  }
-
-  return parts.length > 0 ? parts.join(' · ') : 'Price on request'
+  priceFormatters.set(country, formatter)
+  return formatter
 }
 
-function ProductCard({ product }: { product: Product }) {
+function formatPrice(product: Product, country: CountryCode) {
+  const priceMinor = getPriceMinorForCountry(product, country)
+
+  return priceMinor === null
+    ? 'Price on request'
+    : getPriceFormatter(country).format(priceMinor / 100)
+}
+
+type ProductCardProps = {
+  product: Product
+  country: CountryCode
+}
+
+function ProductCard({ product, country }: ProductCardProps) {
   const inStock = product.inStock > 0
 
   return (
@@ -49,7 +54,7 @@ function ProductCard({ product }: { product: Product }) {
 
       <div className="mt-4 flex items-end justify-between gap-3 border-t border-gray-100 pt-3">
         <span className="text-sm font-semibold text-gray-900">
-          {formatPrices(product)}
+          {formatPrice(product, country)}
         </span>
         <span
           className={`text-xs ${

@@ -1,4 +1,9 @@
-import type { Category, Product } from '../api/products'
+import type { Category, Product, ProductPrices } from '../api/products'
+import {
+  getCountry,
+  type CountryCode,
+  type CountryCurrency,
+} from './countries'
 
 export const categoryFilters = [
   { value: 'all', label: 'All' },
@@ -44,6 +49,31 @@ export type SortOption = (typeof sortOptions)[number]['value']
 
 export const DEFAULT_SORT: SortOption = 'name-asc'
 
+/** Maps a country's currency to the matching field of the API price object. */
+const priceFieldByCurrency: Record<CountryCurrency, keyof ProductPrices> = {
+  GBP: 'gbpMinor',
+  EUR: 'eurMinor',
+}
+
+/** Price of a product in the currency of the selected country, or `null`. */
+export function getPriceMinorForCountry(
+  product: Product,
+  country: CountryCode,
+): number | null {
+  if (!product.prices) {
+    return null
+  }
+
+  return product.prices[priceFieldByCurrency[getCountry(country).currency]]
+}
+
+export function hasPriceForCountry(
+  product: Product,
+  country: CountryCode,
+): boolean {
+  return getPriceMinorForCountry(product, country) !== null
+}
+
 export function isSortOption(value: string | null): value is SortOption {
   return sortOptions.some((option) => option.value === value)
 }
@@ -52,37 +82,11 @@ export function getActiveSort(value: string | null): SortOption {
   return isSortOption(value) ? value : DEFAULT_SORT
 }
 
-/**
- * Approximate EUR-to-GBP rate used *only* to order products that are priced in
- * different currencies (e.g. 8900 EUR cents -> 7565 GBP cents). It never
- * affects the displayed prices; replace it with a real rate source if price
- * sorting of mixed-currency catalogues becomes important.
- */
-export const EUR_TO_GBP_RATE = 0.85
-
-/** Sale price in GBP minor units, or `null` when the product has no price. */
-export function getSortPriceMinor(product: Product): number | null {
-  const prices = product.prices
-
-  if (!prices) {
-    return null
-  }
-
-  if (prices.gbpMinor !== null) {
-    return prices.gbpMinor
-  }
-
-  if (prices.eurMinor !== null) {
-    return Math.round(prices.eurMinor * EUR_TO_GBP_RATE)
-  }
-
-  return null
-}
-
 export function compareProducts(
   a: Product,
   b: Product,
   sort: SortOption,
+  country: CountryCode,
 ): number {
   if (sort === 'name-asc') {
     return a.name.localeCompare(b.name)
@@ -92,10 +96,10 @@ export function compareProducts(
     return b.name.localeCompare(a.name)
   }
 
-  const aPrice = getSortPriceMinor(a)
-  const bPrice = getSortPriceMinor(b)
+  const aPrice = getPriceMinorForCountry(a, country)
+  const bPrice = getPriceMinorForCountry(b, country)
 
-  // Products without a price always sort last, in both directions.
+  // Products without a price in the selected currency sort last, both ways.
   if (aPrice === null && bPrice === null) {
     return 0
   }
@@ -114,8 +118,11 @@ export function compareProducts(
 export function sortProducts(
   products: readonly Product[],
   sort: SortOption,
+  country: CountryCode,
 ): Product[] {
-  return products.slice().sort((a, b) => compareProducts(a, b, sort))
+  return products
+    .slice()
+    .sort((a, b) => compareProducts(a, b, sort, country))
 }
 
 export function filterProductsByCategory(

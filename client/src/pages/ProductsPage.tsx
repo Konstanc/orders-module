@@ -2,6 +2,8 @@ import { useQuery } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
 import { fetchProducts } from '../api/products'
 import ProductCard, { ProductCardSkeleton } from '../components/ProductCard'
+import type { CountryCode } from '../lib/countries'
+import { getCountryName } from '../lib/countries'
 import {
   categoryFilters,
   DEFAULT_CATEGORY,
@@ -9,6 +11,7 @@ import {
   filterProductsByCategory,
   getActiveCategory,
   getActiveSort,
+  hasPriceForCountry,
   isSortOption,
   sortOptions,
   sortProducts,
@@ -16,7 +19,7 @@ import {
   type SortOption,
 } from '../lib/products'
 
-function ProductsPage() {
+function ProductsPage({ country }: { country: CountryCode }) {
   const {
     data: products,
     isPending,
@@ -31,10 +34,15 @@ function ProductsPage() {
   const selectedCategory = getActiveCategory(searchParams.get('category'))
   const selectedSort = getActiveSort(searchParams.get('sort'))
 
-  const visibleProducts = products
+  const countryProducts = products?.filter((product) =>
+    hasPriceForCountry(product, country),
+  )
+
+  const visibleProducts = countryProducts
     ? sortProducts(
-        filterProductsByCategory(products, selectedCategory),
+        filterProductsByCategory(countryProducts, selectedCategory),
         selectedSort,
+        country,
       )
     : undefined
 
@@ -188,6 +196,17 @@ function ProductsPage() {
 
       {products &&
         products.length > 0 &&
+        countryProducts &&
+        countryProducts.length === 0 && (
+          <div className="rounded border border-gray-200 bg-white p-8 text-center">
+            <p className="text-sm text-gray-500">
+              No products available for {getCountryName(country)}.
+            </p>
+          </div>
+        )}
+
+      {countryProducts &&
+        countryProducts.length > 0 &&
         visibleProducts &&
         visibleProducts.length === 0 && (
           <div className="rounded border border-gray-200 bg-white p-8 text-center">
@@ -200,7 +219,7 @@ function ProductsPage() {
       {visibleProducts && visibleProducts.length > 0 && (
         <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {visibleProducts.map((product) => (
-            <ProductCard key={product.id} product={product} />
+            <ProductCard key={product.id} product={product} country={country} />
           ))}
         </ul>
       )}
