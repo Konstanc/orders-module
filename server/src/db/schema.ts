@@ -10,6 +10,10 @@ import {
   text,
   uuid,
 } from 'drizzle-orm/pg-core';
+import type {
+  CustomerCountry,
+  CustomerCurrency,
+} from '../customers/customer.contract.js';
 import type { Category as ApiCategory } from '../products/product.contract.js';
 
 export const deliveryCountryEnum = pgEnum('delivery_country', ['GB', 'IE']);
@@ -21,11 +25,25 @@ export type Currency = (typeof orderCurrencyEnum.enumValues)[number];
 export type Category = (typeof categoryEnum.enumValues)[number];
 
 /**
- * Compile-time guard: the database enum must stay identical to the category
- * union published in the products API contract. A mismatch makes this type
- * resolve to `false` and fails the build.
+ * Compile-time guards: every database enum must stay identical to the union
+ * published in the API contract. A mismatch makes these types resolve to
+ * `false` and fails the build.
  */
 type AssertTrue<T extends true> = T;
+export type DeliveryCountryMatchesApiContract = AssertTrue<
+  [DeliveryCountry] extends [CustomerCountry]
+    ? [CustomerCountry] extends [DeliveryCountry]
+      ? true
+      : false
+    : false
+>;
+export type CurrencyMatchesApiContract = AssertTrue<
+  [Currency] extends [CustomerCurrency]
+    ? [CustomerCurrency] extends [Currency]
+      ? true
+      : false
+    : false
+>;
 export type CategoryMatchesApiContract = AssertTrue<
   [Category] extends [ApiCategory]
     ? [ApiCategory] extends [Category]

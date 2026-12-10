@@ -2,13 +2,36 @@ import { useState } from 'react'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
-import Header from './Header'
+import type { Customer } from '../api/customers'
 import { DEFAULT_COUNTRY, type CountryCode } from '../lib/countries'
+import Header from './Header'
 
-function HeaderHarness() {
+const customer: Customer = {
+  id: 'customer-1',
+  name: 'Frank Herbert',
+  email: 'frank.herbert@dune.com',
+  deliveryCountry: 'GB',
+  orderCurrency: 'GBP',
+  completedOrdersCount: 2,
+  abandonedOrdersCount: 3,
+}
+
+function HeaderHarness({
+  signedInCustomer = null,
+}: {
+  signedInCustomer?: Customer | null
+}) {
   const [country, setCountry] = useState<CountryCode>(DEFAULT_COUNTRY)
 
-  return <Header country={country} onCountryChange={setCountry} />
+  return (
+    <Header
+      country={country}
+      customer={signedInCustomer}
+      onCountryChange={setCountry}
+      onSignIn={() => {}}
+      onSignOut={() => {}}
+    />
+  )
 }
 
 describe('Header', () => {
@@ -149,6 +172,26 @@ describe('Header', () => {
     ).toHaveFocus()
     expect(
       screen.queryByRole('option', { name: 'Ireland' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('shows a sign in button while signed out', () => {
+    render(<HeaderHarness />)
+
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument()
+    expect(screen.queryByText(customer.name)).not.toBeInTheDocument()
+  })
+
+  it('shows the customer name and email while signed in', () => {
+    render(<HeaderHarness signedInCustomer={customer} />)
+
+    expect(screen.getByText(customer.name)).toBeInTheDocument()
+    expect(screen.getByText(customer.email)).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Sign out' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Sign in' }),
     ).not.toBeInTheDocument()
   })
 })

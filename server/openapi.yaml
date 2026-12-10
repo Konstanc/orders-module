@@ -4,7 +4,7 @@ info:
   title: Orders Module API
   description: |
     REST API for the orders module. It exposes the product catalogue together
-    with current prices from the price list.
+    with current prices from the price list, and a demo customer sign-in.
   version: 1.0.0
   license:
     name: UNLICENSED
@@ -18,6 +18,8 @@ servers:
 tags:
   - name: Products
     description: Product catalogue and prices
+  - name: Customers
+    description: Demo customer sign-in
 
 paths:
   /products:
@@ -106,6 +108,58 @@ paths:
                 message: Validation failed (boolean string is expected)
                 error: Bad Request
 
+  /customers/login:
+    post:
+      operationId: loginCustomer
+      summary: Sign in with a customer email
+      description: |
+        Demo sign-in used by the storefront. It looks up the customer by email
+        and returns their profile. There is no password or session, so this must
+        not be used as real authentication.
+      tags:
+        - Customers
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomerLoginRequest'
+      responses:
+        '200':
+          description: The customer with the requested email.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Customer'
+              example:
+                id: 4f1d7c1e-4f6a-4c2b-8a3d-1a2b3c4d5e01
+                name: Frank Herbert
+                email: frank.herbert@dune.com
+                deliveryCountry: GB
+                orderCurrency: GBP
+                completedOrdersCount: 2
+                abandonedOrdersCount: 3
+        '400':
+          description: The email is missing or empty.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                statusCode: 400
+                message: email must be a non-empty string
+                error: Bad Request
+        '401':
+          description: No customer uses that email.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              example:
+                statusCode: 401
+                message: No customer found with that email
+                error: Unauthorized
+
 components:
   schemas:
     ProductPrices:
@@ -169,6 +223,61 @@ components:
         - allowSellingWhenOutOfStock
         - category
         - prices
+
+    CustomerLoginRequest:
+      type: object
+      properties:
+        email:
+          type: string
+          format: email
+          description: Email that identifies the customer.
+          example: frank.herbert@dune.com
+      required:
+        - email
+
+    Customer:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: Customer identifier.
+          example: 4f1d7c1e-4f6a-4c2b-8a3d-1a2b3c4d5e01
+        name:
+          type: string
+          example: Frank Herbert
+        email:
+          type: string
+          format: email
+          example: frank.herbert@dune.com
+        deliveryCountry:
+          type: string
+          enum:
+            - GB
+            - IE
+          example: GB
+        orderCurrency:
+          type: string
+          enum:
+            - GBP
+            - EUR
+          example: GBP
+        completedOrdersCount:
+          type: integer
+          minimum: 0
+          example: 2
+        abandonedOrdersCount:
+          type: integer
+          minimum: 0
+          example: 3
+      required:
+        - id
+        - name
+        - email
+        - deliveryCountry
+        - orderCurrency
+        - completedOrdersCount
+        - abandonedOrdersCount
 
     Error:
       type: object
