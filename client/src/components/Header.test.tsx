@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Customer } from '../api/customers'
 import { DEFAULT_COUNTRY, type CountryCode } from '../lib/countries'
 import Header from './Header'
@@ -18,8 +18,12 @@ const customer: Customer = {
 
 function HeaderHarness({
   signedInCustomer = null,
+  cartItemCount = 0,
+  onOpenCart = () => {},
 }: {
   signedInCustomer?: Customer | null
+  cartItemCount?: number
+  onOpenCart?: () => void
 }) {
   const [country, setCountry] = useState<CountryCode>(DEFAULT_COUNTRY)
 
@@ -27,7 +31,9 @@ function HeaderHarness({
     <Header
       country={country}
       customer={signedInCustomer}
+      cartItemCount={cartItemCount}
       onCountryChange={setCountry}
+      onOpenCart={onOpenCart}
       onSignIn={() => {}}
       onSignOut={() => {}}
     />
@@ -193,5 +199,29 @@ describe('Header', () => {
     expect(
       screen.queryByRole('button', { name: 'Sign in' }),
     ).not.toBeInTheDocument()
+  })
+
+  it('shows the cart item count and opens the cart', async () => {
+    const user = userEvent.setup()
+    const onOpenCart = vi.fn()
+    render(<HeaderHarness cartItemCount={3} onOpenCart={onOpenCart} />)
+
+    const cartButton = screen.getByRole('button', {
+      name: 'Shopping cart, 3 items',
+    })
+
+    expect(cartButton).toHaveTextContent('3')
+
+    await user.click(cartButton)
+
+    expect(onOpenCart).toHaveBeenCalledTimes(1)
+  })
+
+  it('labels an empty cart', () => {
+    render(<HeaderHarness />)
+
+    expect(
+      screen.getByRole('button', { name: 'Shopping cart, 0 items' }),
+    ).toBeInTheDocument()
   })
 })

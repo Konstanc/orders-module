@@ -3,6 +3,7 @@ import type { Product } from '../api/products'
 import {
   compareProducts,
   filterProductsByCategory,
+  formatPriceMinor,
   getActiveCategory,
   getActiveSort,
   getPriceMinorForCountry,
@@ -96,6 +97,18 @@ describe('hasPriceForCountry', () => {
         'IE',
       ),
     ).toBe(false)
+  })
+})
+
+describe('formatPriceMinor', () => {
+  it('formats an amount in the selected country currency', () => {
+    expect(formatPriceMinor(1000, 'GB')).toBe('£10.00')
+    expect(formatPriceMinor(1200, 'IE')).toBe('€12.00')
+  })
+
+  it('falls back when the amount is missing', () => {
+    expect(formatPriceMinor(null, 'GB')).toBe('Price on request')
+    expect(formatPriceMinor(null, 'IE')).toBe('Price on request')
   })
 })
 

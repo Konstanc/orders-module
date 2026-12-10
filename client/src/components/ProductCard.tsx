@@ -1,41 +1,22 @@
 import type { Product } from '../api/products'
-import { getCountry, type CountryCode } from '../lib/countries'
-import { getPriceMinorForCountry } from '../lib/products'
-
-const priceFormatters = new Map<CountryCode, Intl.NumberFormat>()
-
-function getPriceFormatter(country: CountryCode) {
-  const cached = priceFormatters.get(country)
-
-  if (cached) {
-    return cached
-  }
-
-  const { locale, currency } = getCountry(country)
-  const formatter = new Intl.NumberFormat(locale, {
-    style: 'currency',
-    currency,
-  })
-
-  priceFormatters.set(country, formatter)
-  return formatter
-}
-
-function formatPrice(product: Product, country: CountryCode) {
-  const priceMinor = getPriceMinorForCountry(product, country)
-
-  return priceMinor === null
-    ? 'Price on request'
-    : getPriceFormatter(country).format(priceMinor / 100)
-}
+import type { CountryCode } from '../lib/countries'
+import {
+  formatPriceMinor,
+  getPriceMinorForCountry,
+  hasPriceForCountry,
+} from '../lib/products'
 
 type ProductCardProps = {
   product: Product
   country: CountryCode
+  onAddToCart: (product: Product) => void
 }
 
-function ProductCard({ product, country }: ProductCardProps) {
+function ProductCard({ product, country, onAddToCart }: ProductCardProps) {
   const inStock = product.inStock > 0
+  const canAddToCart =
+    (inStock || product.allowSellingWhenOutOfStock) &&
+    hasPriceForCountry(product, country)
 
   return (
     <li className="flex flex-col rounded border border-gray-200 bg-white p-5">
@@ -54,7 +35,7 @@ function ProductCard({ product, country }: ProductCardProps) {
 
       <div className="mt-4 flex items-end justify-between gap-3 border-t border-gray-100 pt-3">
         <span className="text-sm font-semibold text-gray-900">
-          {formatPrice(product, country)}
+          {formatPriceMinor(getPriceMinorForCountry(product, country), country)}
         </span>
         <span
           className={`text-xs ${
@@ -72,6 +53,15 @@ function ProductCard({ product, country }: ProductCardProps) {
               : 'Out of stock'}
         </span>
       </div>
+
+      <button
+        type="button"
+        onClick={() => onAddToCart(product)}
+        disabled={!canAddToCart}
+        className="mt-3 w-full rounded-sm bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:bg-gray-200 disabled:text-gray-500"
+      >
+        Add to cart
+      </button>
     </li>
   )
 }
@@ -86,6 +76,7 @@ export function ProductCardSkeleton() {
         <div className="h-4 w-20 rounded bg-gray-200" />
         <div className="h-4 w-16 rounded bg-gray-100" />
       </div>
+      <div className="mt-3 h-7 w-full rounded bg-gray-100" />
     </li>
   )
 }

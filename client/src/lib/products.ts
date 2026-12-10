@@ -55,9 +55,38 @@ const priceFieldByCurrency: Record<CountryCurrency, keyof ProductPrices> = {
   EUR: 'eurMinor',
 }
 
+const priceFormatters = new Map<CountryCode, Intl.NumberFormat>()
+
+function getPriceFormatter(country: CountryCode) {
+  const cached = priceFormatters.get(country)
+
+  if (cached) {
+    return cached
+  }
+
+  const { locale, currency } = getCountry(country)
+  const formatter = new Intl.NumberFormat(locale, {
+    style: 'currency',
+    currency,
+  })
+
+  priceFormatters.set(country, formatter)
+  return formatter
+}
+
+/** Formats a minor-unit amount in the selected country's currency. */
+export function formatPriceMinor(
+  priceMinor: number | null,
+  country: CountryCode,
+): string {
+  return priceMinor === null
+    ? 'Price on request'
+    : getPriceFormatter(country).format(priceMinor / 100)
+}
+
 /** Price of a product in the currency of the selected country, or `null`. */
 export function getPriceMinorForCountry(
-  product: Product,
+  product: Pick<Product, 'prices'>,
   country: CountryCode,
 ): number | null {
   if (!product.prices) {

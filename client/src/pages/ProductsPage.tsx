@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { useSearchParams } from 'react-router-dom'
-import { fetchProducts } from '../api/products'
+import { fetchProducts, type Product } from '../api/products'
 import ProductCard, { ProductCardSkeleton } from '../components/ProductCard'
 import type { CountryCode } from '../lib/countries'
 import { getCountryName } from '../lib/countries'
@@ -19,7 +19,13 @@ import {
   type SortOption,
 } from '../lib/products'
 
-function ProductsPage({ country }: { country: CountryCode }) {
+function ProductsPage({
+  country,
+  onAddToCart,
+}: {
+  country: CountryCode
+  onAddToCart: (product: Product) => void
+}) {
   const {
     data: products,
     isPending,
@@ -219,7 +225,12 @@ function ProductsPage({ country }: { country: CountryCode }) {
       {visibleProducts && visibleProducts.length > 0 && (
         <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {visibleProducts.map((product) => (
-            <ProductCard key={product.id} product={product} country={country} />
+            <ProductCard
+              key={product.id}
+              product={product}
+              country={country}
+              onAddToCart={onAddToCart}
+            />
           ))}
         </ul>
       )}

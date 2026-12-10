@@ -5,7 +5,8 @@ import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { loginCustomer, type Customer } from './api/customers'
-import { fetchProducts } from './api/products'
+import { fetchProducts, type Product } from './api/products'
+import { CART_STORAGE_KEY, storeCart } from './lib/cart'
 
 vi.mock('./api/products', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./api/products')>()
@@ -111,5 +112,245 @@ describe('App sign in', () => {
 
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(signInButton).toHaveFocus()
+  })
+})
+
+describe('App shopping cart', () => {
+  const product: Product = {
+    id: '1',
+    name: 'Aurora Smart Speaker',
+    shortDescription: 'Room-filling smart speaker with voice assistant support.',
+    inStock: 10,
+    allowSellingWhenOutOfStock: false,
+    category: 'electronics',
+    prices: { gbpMinor: 7999, eurMinor: 8999 },
+  }
+
+  it('adds a product from the list and shows it in the header cart', async () => {
+    const user = userEvent.setup()
+    vi.mocked(fetchProducts).mockResolvedValue([product])
+    renderApp()
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Add to cart' }),
+    )
+
+    const confirmation = screen.getByRole('dialog', { name: 'Added to cart' })
+    expect(confirmation).toHaveTextContent(
+      'Aurora Smart Speaker was added to your shopping cart.',
+    )
+    expect(
+      within(confirmation).getByText('Quantity in cart'),
+    ).toBeInTheDocument()
+    expect(within(confirmation).getByText('1')).toBeInTheDocument()
+
+    const cartButton = screen.getByRole('button', {
+      name: 'Shopping cart, 1 item',
+    })
+    expect(cartButton).toBeInTheDocument()
+    expect(JSON.parse(localStorage.getItem(CART_STORAGE_KEY) ?? '[]')).toEqual([
+      {
+        productId: '1',
+        name: 'Aurora Smart Speaker',
+        prices: { gbpMinor: 7999, eurMinor: 8999 },
+        quantity: 1,
+        maxQuantity: 10,
+      },
+    ])
+
+    await user.click(
+      within(confirmation).getByRole('button', { name: 'View cart' }),
+    )
+
+    const dialog = screen.getByRole('dialog', { name: 'Shopping cart' })
+    expect(
+      within(dialog).getByText('Aurora Smart Speaker'),
+    ).toBeInTheDocument()
+    expect(within(dialog).getByTestId('cart-total')).toHaveTextContent(
+      '£79.99',
+    )
+  })
+
+  it('returns focus to the product after viewing the cart from the confirmation', async () => {
+    const user = userEvent.setup()
+    vi.mocked(fetchProducts).mockResolvedValue([product])
+    renderApp()
+
+    const addButton = await screen.findByRole('button', {
+      name: 'Add to cart',
+    })
+    await user.click(addButton)
+
+    const confirmation = screen.getByRole('dialog', { name: 'Added to cart' })
+    await user.click(
+      within(confirmation).getByRole('button', { name: 'View cart' }),
+    )
+
+    expect(screen.getByRole('dialog', { name: 'Shopping cart' })).toHaveFocus()
+
+    await user.keyboard('{Escape}')
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(addButton).toHaveFocus()
+  })
+
+  it('confirms the updated quantity when the same product is added again', async () => {
+    const user = userEvent.setup()
+    vi.mocked(fetchProducts).mockResolvedValue([product])
+    renderApp()
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Add to cart' }),
+    )
+    await user.click(
+      within(screen.getByRole('dialog', { name: 'Added to cart' })).getByRole(
+        'button',
+        { name: 'Continue shopping' },
+      ),
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Add to cart' }))
+
+    const confirmation = screen.getByRole('dialog', { name: 'Added to cart' })
+    expect(within(confirmation).getByText('2')).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Shopping cart, 2 items' }),
+    ).toBeInTheDocument()
+
+    await user.click(
+      within(confirmation).getByRole('button', { name: 'Continue shopping' }),
+    )
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Shopping cart, 2 items' }),
+    ).toBeInTheDocument()
+  })
+
+  it('restores a cart saved by a previous visit', async () => {
+    storeCart([
+      {
+        productId: '1',
+        name: 'Aurora Smart Speaker',
+        prices: { gbpMinor: 7999, eurMinor: 8999 },
+        quantity: 2,
+        maxQuantity: 10,
+      },
+    ])
+    renderApp()
+
+    expect(
+      screen.getByRole('button', { name: 'Shopping cart, 2 items' }),
+    ).toBeInTheDocument()
+
+    expect(await screen.findByText('No products available yet.')).toBeInTheDocument()
+  })
+
+  it('updates and clears the cart from the dialog', async () => {
+    const user = userEvent.setup()
+    storeCart([
+      {
+        productId: '1',
+        name: 'Aurora Smart Speaker',
+        prices: { gbpMinor: 7999, eurMinor: 8999 },
+        quantity: 1,
+        maxQuantity: 10,
+      },
+    ])
+    renderApp()
+
+    await user.click(
+      screen.getByRole('button', { name: 'Shopping cart, 1 item' }),
+    )
+
+    const dialog = screen.getByRole('dialog')
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: 'Increase quantity of Aurora Smart Speaker',
+      }),
+    )
+
+    expect(
+      screen.getByRole('button', { name: 'Shopping cart, 2 items' }),
+    ).toBeInTheDocument()
+    expect(within(dialog).getByTestId('cart-total')).toHaveTextContent(
+      '£159.98',
+    )
+
+    await user.click(within(dialog).getByRole('button', { name: 'Clear cart' }))
+
+    expect(within(dialog).getByText('Your shopping cart is empty.')).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Shopping cart, 0 items' }),
+    ).toBeInTheDocument()
+    expect(JSON.parse(localStorage.getItem(CART_STORAGE_KEY) ?? 'null')).toEqual(
+      [],
+    )
+  })
+
+  it('does not add more units than are in stock', async () => {
+    const user = userEvent.setup()
+    vi.mocked(fetchProducts).mockResolvedValue([{ ...product, inStock: 1 }])
+    renderApp()
+
+    await user.click(
+      await screen.findByRole('button', { name: 'Add to cart' }),
+    )
+    await user.click(
+      within(screen.getByRole('dialog', { name: 'Added to cart' })).getByRole(
+        'button',
+        { name: 'Continue shopping' },
+      ),
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Add to cart' }))
+
+    const confirmation = screen.getByRole('dialog', { name: 'Added to cart' })
+    expect(within(confirmation).getByText('1')).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Shopping cart, 1 item' }),
+    ).toBeInTheDocument()
+    expect(JSON.parse(localStorage.getItem(CART_STORAGE_KEY) ?? '[]')).toEqual([
+      {
+        productId: '1',
+        name: 'Aurora Smart Speaker',
+        prices: { gbpMinor: 7999, eurMinor: 8999 },
+        quantity: 1,
+        maxQuantity: 1,
+      },
+    ])
+  })
+
+  it('clears the cart when signing out', async () => {
+    const user = userEvent.setup()
+    storeCart([
+      {
+        productId: '1',
+        name: 'Aurora Smart Speaker',
+        prices: { gbpMinor: 7999, eurMinor: 8999 },
+        quantity: 2,
+        maxQuantity: 10,
+      },
+    ])
+    renderApp()
+
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+    const dialog = screen.getByRole('dialog')
+    await user.type(within(dialog).getByLabelText('Email'), customer.email)
+    await user.click(within(dialog).getByRole('button', { name: 'Sign in' }))
+
+    await screen.findByText(customer.name)
+    expect(
+      screen.getByRole('button', { name: 'Shopping cart, 2 items' }),
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Sign out' }))
+
+    expect(
+      screen.getByRole('button', { name: 'Shopping cart, 0 items' }),
+    ).toBeInTheDocument()
+    expect(JSON.parse(localStorage.getItem(CART_STORAGE_KEY) ?? 'null')).toEqual(
+      [],
+    )
   })
 })
