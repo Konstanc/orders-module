@@ -16,7 +16,7 @@ function item(overrides: Partial<CartItem> = {}): CartItem {
 }
 
 function renderDialog(
-  items: CartItem[] = [item()],
+  items: readonly CartItem[] = [item()],
   country: 'GB' | 'IE' = 'GB',
   vatPercent: number | null = country === 'IE' ? 23 : 20,
   isVatPending = false,
@@ -26,6 +26,7 @@ function renderDialog(
     onRemoveItem: vi.fn(),
     onQuantityChange: vi.fn(),
     onClear: vi.fn(),
+    onPlaceOrder: vi.fn(),
   }
 
   render(
@@ -111,6 +112,9 @@ describe('CartDialog', () => {
     expect(screen.queryByText(/VAT is unavailable/)).not.toBeInTheDocument()
     expect(screen.getByText('Total')).toBeInTheDocument()
     expect(screen.getByTestId('cart-total')).toHaveTextContent('—')
+    expect(
+      screen.getByRole('button', { name: 'Place order' }),
+    ).toBeDisabled()
   })
 
   it('keeps lines without a price for the country out of the total', () => {
@@ -210,6 +214,47 @@ describe('CartDialog', () => {
     expect(onClear).toHaveBeenCalledTimes(1)
   })
 
+  it('asks to place the order', async () => {
+    const user = userEvent.setup()
+    const { onPlaceOrder } = renderDialog()
+
+    await user.click(screen.getByRole('button', { name: 'Place order' }))
+
+    expect(onPlaceOrder).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the order button when at least one line is available', () => {
+    renderDialog(
+      [
+        item(),
+        item({
+          productId: '2',
+          name: 'Sterling Only Lamp',
+          prices: { gbpMinor: 5000, eurMinor: null },
+        }),
+      ],
+      'IE',
+    )
+
+    expect(
+      screen.getByRole('button', { name: 'Place order' }),
+    ).toBeInTheDocument()
+  })
+
+  it('hides the order button when no line is available in the country', () => {
+    renderDialog(
+      [item({ prices: { gbpMinor: 7999, eurMinor: null } })],
+      'IE',
+    )
+
+    expect(
+      screen.queryByRole('button', { name: 'Place order' }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Continue shopping' }),
+    ).toBeInTheDocument()
+  })
+
   it('closes with the close button, Continue shopping and Escape', async () => {
     const user = userEvent.setup()
     const { onClose } = renderDialog()
@@ -240,6 +285,7 @@ describe('CartDialog', () => {
         onRemoveItem={() => {}}
         onQuantityChange={() => {}}
         onClear={() => {}}
+        onPlaceOrder={() => {}}
       />,
     )
 
@@ -259,13 +305,22 @@ describe('CartDialog', () => {
     const continueButton = screen.getByRole('button', {
       name: 'Continue shopping',
     })
+    const placeOrderButton = screen.getByRole('button', {
+      name: 'Place order',
+    })
 
     expect(screen.getByRole('dialog')).toHaveFocus()
 
     await user.tab({ shift: true })
-    expect(continueButton).toHaveFocus()
+    expect(placeOrderButton).toHaveFocus()
 
     await user.tab()
     expect(closeButton).toHaveFocus()
+
+    await user.tab({ shift: true })
+    expect(placeOrderButton).toHaveFocus()
+
+    await user.tab({ shift: true })
+    expect(continueButton).toHaveFocus()
   })
 })

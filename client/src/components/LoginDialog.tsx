@@ -10,9 +10,15 @@ import ModalDialog from './ModalDialog'
 type LoginDialogProps = {
   onClose: () => void
   onSignedIn: (customer: Customer) => void
+  /** Explains why the customer is being asked to sign in. */
+  message?: string
 }
 
-function LoginDialog({ onClose, onSignedIn }: LoginDialogProps) {
+function LoginDialog({
+  onClose,
+  onSignedIn,
+  message = 'Enter your customer email to continue.',
+}: LoginDialogProps) {
   const [email, setEmail] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
@@ -64,9 +70,7 @@ function LoginDialog({ onClose, onSignedIn }: LoginDialogProps) {
           >
             Sign in
           </h2>
-          <p className="mt-1 text-sm text-gray-500">
-            Enter your customer email to continue.
-          </p>
+          <p className="mt-1 text-sm text-gray-500">{message}</p>
         </div>
         <button
           type="button"

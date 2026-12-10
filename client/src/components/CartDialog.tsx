@@ -21,6 +21,7 @@ type CartDialogProps = {
   onRemoveItem: (productId: string) => void
   onQuantityChange: (productId: string, quantity: number) => void
   onClear: () => void
+  onPlaceOrder: () => void
 }
 
 function CartDialog({
@@ -32,6 +33,7 @@ function CartDialog({
   onRemoveItem,
   onQuantityChange,
   onClear,
+  onPlaceOrder,
 }: CartDialogProps) {
   const titleId = useId()
   const itemCount = getCartItemCount(items)
@@ -281,13 +283,25 @@ function CartDialog({
             >
               Clear cart
             </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-sm bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-700"
-            >
-              Continue shopping
-            </button>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-sm border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50"
+              >
+                Continue shopping
+              </button>
+              {!totalUnavailable && (
+                <button
+                  type="button"
+                  onClick={onPlaceOrder}
+                  disabled={isVatPending}
+                  className="rounded-sm bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Place order
+                </button>
+              )}
+            </div>
           </div>
         </>
       )}

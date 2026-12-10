@@ -22,7 +22,12 @@ import ProductsPage from './pages/ProductsPage'
 function App() {
   const [country, setCountry] = useState<CountryCode>(loadStoredCountry)
   const [customer, setCustomer] = useState<Customer | null>(null)
-  const [isSignInOpen, setIsSignInOpen] = useState(false)
+  // Why the sign-in dialog is open: the customer opened it, or they need to
+  // place an order. null means it is closed.
+  const [signInReason, setSignInReason] = useState<'manual' | 'order' | null>(
+    null,
+  )
+  const isSignInForOrder = signInReason === 'order'
   const [isCartOpen, setIsCartOpen] = useState(false)
   const [addedProduct, setAddedProduct] = useState<Product | null>(null)
   const cart = useCart()
@@ -47,15 +52,40 @@ function App() {
     : undefined
   const addedProductQuantity = addedCartItem?.quantity ?? 0
 
+  function openSignIn() {
+    setSignInReason('manual')
+  }
+
+  function closeSignIn() {
+    const wasForOrder = signInReason === 'order'
+    setSignInReason(null)
+
+    // The customer was sent to sign in from the cart, so take them back there.
+    if (wasForOrder) {
+      setIsCartOpen(true)
+    }
+  }
+
+  function placeOrder() {
+    if (customer === null) {
+      setIsCartOpen(false)
+      setSignInReason('order')
+      return
+    }
+
+    // Placing the order is not implemented yet.
+  }
+
   function signIn(nextCustomer: Customer) {
     setCustomer(nextCustomer)
     // A customer's delivery country becomes the storefront's active country.
     changeCountry(nextCustomer.deliveryCountry)
-    setIsSignInOpen(false)
+    closeSignIn()
   }
 
   function signOut() {
     setCustomer(null)
+    setSignInReason(null)
     // The cart belongs to the signed-in shopper; don't leak it to the next one.
     cart.clear()
   }
@@ -68,7 +98,7 @@ function App() {
         cartItemCount={getCartItemCount(cart.items)}
         onCountryChange={changeCountry}
         onOpenCart={() => setIsCartOpen(true)}
-        onSignIn={() => setIsSignInOpen(true)}
+        onSignIn={openSignIn}
         onSignOut={signOut}
       />
 
@@ -91,9 +121,12 @@ function App() {
 
       <Footer />
 
-      {isSignInOpen && (
+      {signInReason !== null && (
         <LoginDialog
-          onClose={() => setIsSignInOpen(false)}
+          message={
+            isSignInForOrder ? 'Login to place the order' : undefined
+          }
+          onClose={closeSignIn}
           onSignedIn={signIn}
         />
       )}
@@ -108,6 +141,7 @@ function App() {
           onRemoveItem={cart.removeItem}
           onQuantityChange={cart.setQuantity}
           onClear={cart.clear}
+          onPlaceOrder={placeOrder}
         />
       )}
 

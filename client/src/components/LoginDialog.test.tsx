@@ -41,6 +41,28 @@ beforeEach(() => {
 })
 
 describe('LoginDialog', () => {
+  it('explains why signing in is needed', () => {
+    render(
+      <LoginDialog
+        message="Login to place the order"
+        onClose={() => {}}
+        onSignedIn={() => {}}
+      />,
+    )
+
+    expect(
+      screen.getByText('Login to place the order'),
+    ).toBeInTheDocument()
+  })
+
+  it('falls back to the default explanation', () => {
+    renderDialog()
+
+    expect(
+      screen.getByText('Enter your customer email to continue.'),
+    ).toBeInTheDocument()
+  })
+
   it('focuses the email field when it opens', () => {
     renderDialog()
 

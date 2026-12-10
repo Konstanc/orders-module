@@ -7,7 +7,7 @@ import App from './App'
 import { loginCustomer, type Customer } from './api/customers'
 import { fetchProducts, type Product } from './api/products'
 import { fetchVatRates } from './api/vat'
-import { CART_STORAGE_KEY, storeCart } from './lib/cart'
+import { CART_STORAGE_KEY, storeCart, type CartItem } from './lib/cart'
 
 vi.mock('./api/products', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./api/products')>()
@@ -142,6 +142,31 @@ describe('App shopping cart', () => {
     prices: { gbpMinor: 7999, eurMinor: 8999 },
   }
 
+  const cartItem: CartItem = {
+    productId: '1',
+    name: 'Aurora Smart Speaker',
+    prices: { gbpMinor: 7999, eurMinor: 8999 },
+    quantity: 1,
+    maxQuantity: 10,
+  }
+
+  async function openCartForOrder(
+    user: ReturnType<typeof userEvent.setup>,
+    itemCount = 1,
+  ) {
+    await user.click(
+      screen.getByRole('button', {
+        name: `Shopping cart, ${itemCount} ${itemCount === 1 ? 'item' : 'items'}`,
+      }),
+    )
+    await user.click(
+      within(screen.getByRole('dialog', { name: 'Shopping cart' })).getByRole(
+        'button',
+        { name: 'Place order' },
+      ),
+    )
+  }
+
   it('adds a product from the list and shows it in the header cart', async () => {
     const user = userEvent.setup()
     vi.mocked(fetchProducts).mockResolvedValue([product])
@@ -191,18 +216,105 @@ describe('App shopping cart', () => {
     )
   })
 
+  it('asks a signed out customer to sign in before placing an order', async () => {
+    const user = userEvent.setup()
+    storeCart([cartItem])
+    renderApp()
+
+    await openCartForOrder(user)
+
+    const dialog = screen.getByRole('dialog', { name: 'Sign in' })
+    expect(
+      within(dialog).getByText('Login to place the order'),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('dialog', { name: 'Shopping cart' }),
+    ).not.toBeInTheDocument()
+
+    await user.type(within(dialog).getByLabelText('Email'), customer.email)
+    await user.click(within(dialog).getByRole('button', { name: 'Sign in' }))
+
+    await screen.findByText(customer.name)
+
+    const cartDialog = screen.getByRole('dialog', { name: 'Shopping cart' })
+    expect(
+      within(cartDialog).getByText('Aurora Smart Speaker'),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('dialog', { name: 'Sign in' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('returns to the shopping cart when the customer cancels signing in', async () => {
+    const user = userEvent.setup()
+    storeCart([cartItem])
+    renderApp()
+
+    await openCartForOrder(user)
+
+    const dialog = screen.getByRole('dialog', { name: 'Sign in' })
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+
+    const cartDialog = screen.getByRole('dialog', { name: 'Shopping cart' })
+    expect(cartDialog).toBeInTheDocument()
+    expect(cartDialog).toHaveFocus()
+    expect(
+      screen.queryByRole('dialog', { name: 'Sign in' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('returns to the shopping cart when the customer dismisses signing in', async () => {
+    const user = userEvent.setup()
+    storeCart([cartItem])
+    renderApp()
+
+    await openCartForOrder(user)
+
+    await user.keyboard('{Escape}')
+
+    expect(
+      screen.getByRole('dialog', { name: 'Shopping cart' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('dialog', { name: 'Sign in' }),
+    ).not.toBeInTheDocument()
+
+    // The cart the customer was returned to can then be dismissed too.
+    await user.keyboard('{Escape}')
+
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  })
+
+  it('does not ask a signed in customer to sign in again to place an order', async () => {
+    const user = userEvent.setup()
+    storeCart([cartItem])
+    renderApp()
+
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+    const signInDialog = screen.getByRole('dialog', { name: 'Sign in' })
+    await user.type(
+      within(signInDialog).getByLabelText('Email'),
+      customer.email,
+    )
+    await user.click(
+      within(signInDialog).getByRole('button', { name: 'Sign in' }),
+    )
+    await screen.findByText(customer.name)
+
+    await openCartForOrder(user)
+
+    expect(
+      screen.getByRole('dialog', { name: 'Shopping cart' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('dialog', { name: 'Sign in' }),
+    ).not.toBeInTheDocument()
+  })
+
   it('falls back to an ex-VAT total when VAT rates fail to load', async () => {
     const user = userEvent.setup()
     vi.mocked(fetchVatRates).mockRejectedValue(new Error('VAT unavailable'))
-    storeCart([
-      {
-        productId: '1',
-        name: 'Aurora Smart Speaker',
-        prices: { gbpMinor: 7999, eurMinor: 8999 },
-        quantity: 1,
-        maxQuantity: 10,
-      },
-    ])
+    storeCart([cartItem])
     renderApp()
 
     await user.click(
@@ -276,15 +388,7 @@ describe('App shopping cart', () => {
   })
 
   it('restores a cart saved by a previous visit', async () => {
-    storeCart([
-      {
-        productId: '1',
-        name: 'Aurora Smart Speaker',
-        prices: { gbpMinor: 7999, eurMinor: 8999 },
-        quantity: 2,
-        maxQuantity: 10,
-      },
-    ])
+    storeCart([{ ...cartItem, quantity: 2 }])
     renderApp()
 
     expect(
@@ -296,15 +400,7 @@ describe('App shopping cart', () => {
 
   it('updates and clears the cart from the dialog', async () => {
     const user = userEvent.setup()
-    storeCart([
-      {
-        productId: '1',
-        name: 'Aurora Smart Speaker',
-        prices: { gbpMinor: 7999, eurMinor: 8999 },
-        quantity: 1,
-        maxQuantity: 10,
-      },
-    ])
+    storeCart([cartItem])
     renderApp()
 
     await user.click(
@@ -371,15 +467,7 @@ describe('App shopping cart', () => {
 
   it('clears the cart when signing out', async () => {
     const user = userEvent.setup()
-    storeCart([
-      {
-        productId: '1',
-        name: 'Aurora Smart Speaker',
-        prices: { gbpMinor: 7999, eurMinor: 8999 },
-        quantity: 2,
-        maxQuantity: 10,
-      },
-    ])
+    storeCart([{ ...cartItem, quantity: 2 }])
     renderApp()
 
     await user.click(screen.getByRole('button', { name: 'Sign in' }))
