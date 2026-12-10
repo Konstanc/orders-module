@@ -58,9 +58,6 @@ $ npm run db:studio
 Set `SEED_ON_STARTUP=true` to run the same idempotent seed whenever the app
 starts. It is disabled by default.
 
-Migrations are not applied when the app starts, so run `npm run db:migrate` as
-part of a deployment before releasing code that depends on a new migration.
-
 ## Compile and run the project
 
 ```bash
