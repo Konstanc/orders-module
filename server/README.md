@@ -39,6 +39,31 @@ All routes are served under the `api` prefix, configured once in
 `src/app.setup.ts` (`app.setGlobalPrefix('api')`) and shared with the e2e suite.
 For example, the product catalogue is `GET http://localhost:3000/api/products`.
 
+### Orders API
+
+All order routes identify the customer with the demo-only header:
+
+```http
+X-Customer-Email: frank.herbert@dune.com
+```
+
+This is **not authentication**: anyone who knows a seeded email can act as that
+customer. There is no password, token, or session.
+
+| Method | Path                                     | Purpose                                     |
+| ------ | ---------------------------------------- | ------------------------------------------- |
+| `POST` | `/api/orders`                            | Place an order                              |
+| `GET`  | `/api/orders`                            | List the customer's orders, newest first    |
+| `GET`  | `/api/orders/:orderId`                   | Full order details                          |
+| `GET`  | `/api/orders/:orderId/status`            | Lightweight status check                    |
+| `POST` | `/api/orders/:orderId/payments/simulate` | Simulate a payment (`success` or `failure`) |
+| `POST` | `/api/orders/:orderId/refunds`           | Request a full refund                       |
+
+Order pricing is calculated on the server from product IDs, quantities, the
+delivery country, and an optional coupon code; the client never sends prices.
+The payment window is configured by `ORDER_PAYMENT_TIMEOUT_MINUTES` (default
+`10`).
+
 ## Database
 
 ```bash
