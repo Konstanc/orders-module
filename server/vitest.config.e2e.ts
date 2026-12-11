@@ -16,6 +16,10 @@ export default defineConfig({
         process.env.DATABASE_URL ??
         'postgresql://unused:unused@localhost:5432/unused',
       SEED_ON_STARTUP: 'false',
+      // Boot without Redis or a reconciliation timer. Integration tests that
+      // exercise the sweep instantiate it directly with a real test database.
+      BACKGROUND_JOBS_ENABLED: 'false',
+      ORDER_RECONCILIATION_ENABLED: 'false',
     },
   },
 });

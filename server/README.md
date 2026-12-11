@@ -68,6 +68,34 @@ Stock and coupons are validated when the order is placed, but neither is
 reserved or consumed. Stock is not decremented, so concurrent orders can
 oversell a product even though each request passed the stock check.
 
+### Background processing
+
+Expiry and confirmation-email delivery are guaranteed by a database
+reconciliation sweep, not by Redis:
+
+- `ORDER_RECONCILIATION_ENABLED` (default `true`) runs the sweep every
+  `ORDER_RECONCILIATION_INTERVAL_MS` (default 30s). It expires overdue orders in
+  bounded batches, repairs missing confirmation outbox rows for recently paid
+  orders, and delivers due emails.
+- `BACKGROUND_JOBS_ENABLED` selects between BullMQ jobs and the no-op jobs port.
+  Set it to `false` to run without Redis. Expiry and email delivery still work:
+  the sweep sends due `order_emails` rows directly through the simulated mailer.
+  With BullMQ enabled, the sweep re-enqueues due rows and re-adds missing expiry
+  jobs instead of sending them itself.
+- `REDIS_URL` is only used when BullMQ is enabled. Producers fail fast when Redis
+  is down; outbox rows stay `pending` and are re-enqueued when Redis returns.
+  Shutdown is bounded even when Redis is unreachable.
+
+Payments, refunds, and expiry are simulated locally and logged. Confirmation
+emails are simulated too: delivery is at-least-once, so a crash after sending
+but before marking a row `sent` can produce a duplicate. Transient failures stay
+`pending` with a retry time; only permanent failures become `failed`. A recipient
+address containing `permanent-failure` exercises the permanent-failure path
+without changing configuration.
+
+Order listing is not paginated yet. The sweep is idempotent and batched, but a
+production deployment should run it in a single dedicated worker.
+
 ## Database
 
 ```bash

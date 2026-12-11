@@ -1,14 +1,14 @@
 import { Inject, Injectable, Logger } from '@nestjs/common';
-import { and, eq, sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { type Database, DRIZZLE } from '../db/database.module.js';
-import { customers, orderEmails, orderItems, orders } from '../db/schema.js';
+import { orders } from '../db/schema.js';
 import type {
   OrderActions,
   OrderStatus,
   PaymentStatus,
   SimulatePaymentRequest,
 } from './order.contract.js';
-import { renderOrderConfirmationEmail } from './order-email.js';
+import { ensureOrderConfirmationOutbox } from './order-confirmation-outbox.js';
 import { ORDER_JOBS, type OrderJobs } from './order-jobs.js';
 import {
   decideExpiry,
@@ -29,6 +29,7 @@ type LockedOrderRow = {
   paymentStatus: PaymentStatus;
   totalMinor: number;
   expiresAt: Date;
+  expiresInMs: string;
 };
 
 export type PaymentSimulationResult =
@@ -46,7 +47,9 @@ export type RefundResult =
   | { outcome: 'not_found' };
 
 export type ExpiryResult =
-  { outcome: 'expired' } | { outcome: 'noop' } | { outcome: 'not_found' };
+  | { outcome: 'expired' }
+  | { outcome: 'noop'; remainingMs?: number }
+  | { outcome: 'not_found' };
 
 type PaymentTransition = {
   result: PaymentSimulationResult;
@@ -205,7 +208,17 @@ export class OrderTransitionsService {
       }
 
       if (decideExpiry(locked.order, locked.now) === 'noop') {
-        return { outcome: 'noop' };
+        if (locked.order.status !== 'awaiting_payment') {
+          return { outcome: 'noop' };
+        }
+
+        // Still awaiting payment with a future deadline: this was an early
+        // fire. The worker reschedules the active job in place using this
+        // database-derived duration.
+        return {
+          outcome: 'noop',
+          remainingMs: Math.max(0, Number(locked.order.expiresInMs)),
+        };
       }
 
       await this.markExpired(tx, orderId);
@@ -253,6 +266,7 @@ export class OrderTransitionsService {
         paymentStatus: orders.paymentStatus,
         totalMinor: orders.totalMinor,
         expiresAt: orders.expiresAt,
+        expiresInMs: sql<string>`extract(epoch from (${orders.expiresAt} - now())) * 1000`,
         now: sql<string>`now()`,
       })
       .from(orders)
@@ -279,82 +293,9 @@ export class OrderTransitionsService {
   ): Promise<boolean> {
     try {
       return await tx.transaction(async (sp) => {
-        const [order] = await sp
-          .select({
-            id: orders.id,
-            deliveryCountry: orders.deliveryCountry,
-            currency: orders.currency,
-            subtotalMinor: orders.subtotalMinor,
-            discountMinor: orders.discountMinor,
-            vatMinor: orders.vatMinor,
-            totalMinor: orders.totalMinor,
-            vatRatePercent: orders.vatRatePercent,
-            couponCode: orders.couponCode,
-            couponDiscountPercentage: orders.couponDiscountPercentage,
-            createdAt: orders.createdAt,
-            expiresAt: orders.expiresAt,
-            paidAt: orders.paidAt,
-            recipientEmail: customers.email,
-          })
-          .from(orders)
-          .innerJoin(customers, eq(orders.customerId, customers.id))
-          .where(eq(orders.id, orderId));
+        const result = await ensureOrderConfirmationOutbox(sp, orderId);
 
-        if (!order) {
-          return false;
-        }
-
-        const items = await sp
-          .select({
-            name: orderItems.name,
-            category: orderItems.category,
-            quantity: orderItems.quantity,
-            unitPriceMinor: orderItems.unitPriceMinor,
-            lineSubtotalMinor: orderItems.lineSubtotalMinor,
-            discountMinor: orderItems.discountMinor,
-            vatRatePercent: orderItems.vatRatePercent,
-            vatMinor: orderItems.vatMinor,
-            lineTotalMinor: orderItems.lineTotalMinor,
-          })
-          .from(orderItems)
-          .where(eq(orderItems.orderId, orderId));
-
-        const { recipientEmail, ...orderSnapshot } = order;
-        const message = renderOrderConfirmationEmail({
-          order: orderSnapshot,
-          items,
-        });
-
-        const inserted = await sp
-          .insert(orderEmails)
-          .values({
-            orderId,
-            type: 'order_confirmation',
-            recipientEmail,
-            subject: message.subject,
-            body: message.body,
-          })
-          .onConflictDoNothing({
-            target: [orderEmails.orderId, orderEmails.type],
-          })
-          .returning({ id: orderEmails.id });
-
-        if (inserted.length > 0) {
-          return true;
-        }
-
-        const [existing] = await sp
-          .select({ status: orderEmails.status })
-          .from(orderEmails)
-          .where(
-            and(
-              eq(orderEmails.orderId, orderId),
-              eq(orderEmails.type, 'order_confirmation'),
-            ),
-          )
-          .limit(1);
-
-        return existing?.status === 'pending';
+        return result === 'inserted' || result === 'pending';
       });
     } catch (error) {
       this.logger.error(
