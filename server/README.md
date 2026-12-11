@@ -64,6 +64,10 @@ delivery country, and an optional coupon code; the client never sends prices.
 The payment window is configured by `ORDER_PAYMENT_TIMEOUT_MINUTES` (default
 `10`).
 
+Stock and coupons are validated when the order is placed, but neither is
+reserved or consumed. Stock is not decremented, so concurrent orders can
+oversell a product even though each request passed the stock check.
+
 ## Database
 
 ```bash

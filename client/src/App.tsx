@@ -1,7 +1,8 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
-import { Navigate, Route, Routes } from 'react-router-dom'
+import { Navigate, Route, Routes, useNavigate } from 'react-router-dom'
 import type { Customer } from './api/customers'
+import { createOrder, OrdersApiError } from './api/orders'
 import type { Product } from './api/products'
 import { fetchVatRates } from './api/vat'
 import CartConfirmationDialog from './components/CartConfirmationDialog'
@@ -10,13 +11,20 @@ import Footer from './components/Footer'
 import Header from './components/Header'
 import LoginDialog from './components/LoginDialog'
 import { useCart } from './hooks/useCart'
-import { getCartItemCount } from './lib/cart'
 import {
+  findDiscountCoupon,
+  getCartItemCount,
+  getDiscountMinor,
+} from './lib/cart'
+import {
+  getCountryName,
   loadStoredCountry,
   storeCountry,
   type CountryCode,
 } from './lib/countries'
+import { buildCreateOrderItems } from './lib/orders'
 import { getVatRatePercent } from './lib/vat'
+import OrderDetailPage from './pages/OrderDetailPage'
 import ProductsPage from './pages/ProductsPage'
 
 function App() {
@@ -32,7 +40,11 @@ function App() {
   // The applied coupon lives here so closing and reopening the cart keeps it.
   const [appliedCouponCode, setAppliedCouponCode] = useState<string | null>(null)
   const [addedProduct, setAddedProduct] = useState<Product | null>(null)
+  const [isPlacingOrder, setIsPlacingOrder] = useState(false)
+  const [placeOrderError, setPlaceOrderError] = useState<string | null>(null)
   const cart = useCart()
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
   const { data: vatRates, isPending: isVatPending } = useQuery({
     queryKey: ['vat'],
     queryFn: ({ signal }) => fetchVatRates({ signal }),
@@ -40,6 +52,7 @@ function App() {
   const vatPercent = getVatRatePercent(vatRates, country)
 
   function changeCountry(nextCountry: CountryCode) {
+    setPlaceOrderError(null)
     setCountry(nextCountry)
     storeCountry(nextCountry)
   }
@@ -54,7 +67,13 @@ function App() {
     : undefined
   const addedProductQuantity = addedCartItem?.quantity ?? 0
 
+  function openCart() {
+    setPlaceOrderError(null)
+    setIsCartOpen(true)
+  }
+
   function openSignIn() {
+    setPlaceOrderError(null)
     setSignInReason('manual')
   }
 
@@ -68,19 +87,108 @@ function App() {
     }
   }
 
-  function placeOrder() {
+  function changeAppliedCouponCode(code: string | null) {
+    setPlaceOrderError(null)
+    setAppliedCouponCode(code)
+  }
+
+  function removeFromCart(productId: string) {
+    setPlaceOrderError(null)
+    cart.removeItem(productId)
+  }
+
+  function changeCartQuantity(productId: string, quantity: number) {
+    setPlaceOrderError(null)
+    cart.setQuantity(productId, quantity)
+  }
+
+  function clearCart() {
+    setPlaceOrderError(null)
+    setAppliedCouponCode(null)
+    cart.clear()
+  }
+
+  /**
+   * Places the cart as an order. The server is authoritative for prices,
+   * discounts, VAT, and stock, so only product IDs and quantities are sent.
+   */
+  async function placeOrder() {
+    // Order placement is not idempotent, so the UI prevents double submission.
+    if (isPlacingOrder) {
+      return
+    }
+
     if (customer === null) {
       setIsCartOpen(false)
       setSignInReason('order')
       return
     }
 
-    // Placing the order is not implemented yet. When it is, send the applied
-    // coupon code (`appliedCouponCode`) and let the server validate it and
-    // recalculate the total: the amounts shown in the cart are display only.
+    const items = buildCreateOrderItems(cart.items, country)
+
+    if (items.length === 0) {
+      setPlaceOrderError(
+        `No items in your cart are available in ${getCountryName(country)}.`,
+      )
+      return
+    }
+
+    const coupon = appliedCouponCode
+      ? findDiscountCoupon(customer.discountCoupons, appliedCouponCode)
+      : null
+
+    if (coupon && getDiscountMinor(cart.items, country, coupon) === 0) {
+      setPlaceOrderError(
+        `Discount coupon ${coupon.code} gives no discount on these items.`,
+      )
+      return
+    }
+
+    const couponCode = coupon?.code ?? appliedCouponCode ?? undefined
+
+    setPlaceOrderError(null)
+    setIsPlacingOrder(true)
+
+    try {
+      const order = await createOrder(customer.email, {
+        country,
+        items,
+        ...(couponCode === undefined ? {} : { couponCode }),
+      })
+
+      // The response is the authoritative order. Cache it before navigating so
+      // the detail page shows exactly what the server recorded.
+      queryClient.setQueryData(['order', customer.email, order.id], order)
+      void queryClient.invalidateQueries({
+        queryKey: ['orders', customer.email],
+      })
+
+      cart.clear()
+      setAppliedCouponCode(null)
+      setIsCartOpen(false)
+      navigate(`/orders/${order.id}`, {
+        state: { order, customerEmail: customer.email },
+      })
+    } catch (error) {
+      if (error instanceof OrdersApiError && error.status === 401) {
+        // The demo identity is no longer recognised, so ask again.
+        setIsCartOpen(false)
+        setSignInReason('order')
+        return
+      }
+
+      setPlaceOrderError(
+        error instanceof Error
+          ? error.message
+          : 'Could not place the order. Please try again.',
+      )
+    } finally {
+      setIsPlacingOrder(false)
+    }
   }
 
   function signIn(nextCustomer: Customer) {
+    setPlaceOrderError(null)
     setCustomer(nextCustomer)
     // A customer's delivery country becomes the storefront's active country.
     changeCountry(nextCustomer.deliveryCountry)
@@ -93,6 +201,10 @@ function App() {
     setCustomer(null)
     setSignInReason(null)
     setAppliedCouponCode(null)
+    setPlaceOrderError(null)
+    // Order data belongs to the signed-in customer; do not leak it to the next.
+    queryClient.removeQueries({ queryKey: ['orders'] })
+    queryClient.removeQueries({ queryKey: ['order'] })
     // The cart belongs to the signed-in shopper; don't leak it to the next one.
     cart.clear()
   }
@@ -104,7 +216,7 @@ function App() {
         customer={customer}
         cartItemCount={getCartItemCount(cart.items)}
         onCountryChange={changeCountry}
-        onOpenCart={() => setIsCartOpen(true)}
+        onOpenCart={openCart}
         onSignIn={openSignIn}
         onSignOut={signOut}
       />
@@ -120,6 +232,12 @@ function App() {
                 vatPercent={vatPercent}
                 onAddToCart={addToCart}
               />
+            }
+          />
+          <Route
+            path="/orders/:orderId"
+            element={
+              <OrderDetailPage customer={customer} onSignIn={openSignIn} />
             }
           />
           <Route path="*" element={<Navigate to="/products" replace />} />
@@ -146,15 +264,14 @@ function App() {
           isVatPending={isVatPending}
           discountCoupons={customer?.discountCoupons}
           appliedCouponCode={appliedCouponCode}
-          onAppliedCouponCodeChange={setAppliedCouponCode}
+          onAppliedCouponCodeChange={changeAppliedCouponCode}
           onClose={() => setIsCartOpen(false)}
-          onRemoveItem={cart.removeItem}
-          onQuantityChange={cart.setQuantity}
-          onClear={() => {
-            cart.clear()
-            setAppliedCouponCode(null)
-          }}
+          onRemoveItem={removeFromCart}
+          onQuantityChange={changeCartQuantity}
+          onClear={clearCart}
           onPlaceOrder={placeOrder}
+          isPlacingOrder={isPlacingOrder}
+          placeOrderError={placeOrderError}
         />
       )}
 
@@ -167,7 +284,7 @@ function App() {
           onClose={() => setAddedProduct(null)}
           onViewCart={() => {
             setAddedProduct(null)
-            setIsCartOpen(true)
+            openCart()
           }}
         />
       )}

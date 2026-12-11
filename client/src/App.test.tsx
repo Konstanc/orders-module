@@ -1,10 +1,16 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { loginCustomer, type Customer } from './api/customers'
+import {
+  createOrder,
+  fetchOrder,
+  OrdersApiError,
+  type Order,
+} from './api/orders'
 import { fetchProducts, type Product } from './api/products'
 import { fetchVatRates } from './api/vat'
 import { CART_STORAGE_KEY, storeCart, type CartItem } from './lib/cart'
@@ -33,6 +39,16 @@ vi.mock('./api/vat', async (importOriginal) => {
   return {
     ...actual,
     fetchVatRates: vi.fn(),
+  }
+})
+
+vi.mock('./api/orders', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./api/orders')>()
+
+  return {
+    ...actual,
+    createOrder: vi.fn(),
+    fetchOrder: vi.fn(),
   }
 })
 
@@ -88,6 +104,8 @@ beforeEach(() => {
       { country: 'GB', ratePercent: 20 },
       { country: 'IE', ratePercent: 23 },
     ])
+  vi.mocked(createOrder).mockReset()
+  vi.mocked(fetchOrder).mockReset()
 })
 
 describe('App sign in', () => {
@@ -166,6 +184,45 @@ describe('App shopping cart', () => {
     prices: { gbpMinor: 7999, eurMinor: 8999 },
     quantity: 1,
     maxQuantity: 10,
+  }
+  const gbCustomer: Customer = {
+    ...customer,
+    deliveryCountry: 'GB',
+    orderCurrency: 'GBP',
+  }
+  const placedOrder: Order = {
+    id: '9f1d7c1e-4f6a-4c2b-8a3d-1a2b3c4d5e01',
+    status: 'awaiting_payment',
+    paymentStatus: 'pending',
+    deliveryCountry: 'GB',
+    currency: 'GBP',
+    items: [
+      {
+        productId: '1',
+        name: 'Aurora Smart Speaker',
+        category: 'electronics',
+        quantity: 1,
+        unitPriceMinor: 7999,
+        lineSubtotalMinor: 7999,
+        discountMinor: 0,
+        vatRatePercent: 20,
+        vatMinor: 1600,
+        lineTotalMinor: 9599,
+      },
+    ],
+    subtotalMinor: 7999,
+    discountMinor: 0,
+    vatMinor: 1600,
+    totalMinor: 9599,
+    vatRatePercent: 20,
+    coupon: null,
+    createdAt: '2026-12-11T10:00:00.000Z',
+    updatedAt: '2026-12-11T10:00:00.000Z',
+    expiresAt: '2026-12-11T10:10:00.000Z',
+    paidAt: null,
+    refundedAt: null,
+    refundAmountMinor: null,
+    availableActions: { canPay: true, canRefund: false },
   }
 
   async function openCartForOrder(
@@ -505,6 +562,176 @@ describe('App shopping cart', () => {
     ).toBeInTheDocument()
     expect(
       screen.queryByRole('dialog', { name: 'Sign in' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('places the order, clears the cart and opens the created order', async () => {
+    const user = userEvent.setup()
+    vi.mocked(loginCustomer).mockResolvedValueOnce(gbCustomer)
+    vi.mocked(createOrder).mockResolvedValueOnce(placedOrder)
+    vi.mocked(fetchOrder).mockResolvedValue(placedOrder)
+    storeCart([cartItem])
+    renderApp()
+
+    await signIn(user, gbCustomer)
+    await openCartForOrder(user)
+
+    await waitFor(() =>
+      expect(createOrder).toHaveBeenCalledWith(gbCustomer.email, {
+        country: 'GB',
+        items: [{ productId: '1', quantity: 1 }],
+      }),
+    )
+
+    expect(
+      await screen.findByRole('heading', { name: '#9F1D7C1E' }),
+    ).toBeInTheDocument()
+    expect(screen.getByTestId('order-total')).toHaveTextContent('£95.99')
+    expect(
+      screen.queryByRole('dialog', { name: 'Shopping cart' }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Shopping cart, 0 items' }),
+    ).toBeInTheDocument()
+    expect(JSON.parse(localStorage.getItem(CART_STORAGE_KEY) ?? 'null')).toEqual(
+      [],
+    )
+  })
+
+  it('shows the server-priced order rather than the cart estimate', async () => {
+    const user = userEvent.setup()
+    const serverOrder: Order = {
+      ...placedOrder,
+      items: [
+        {
+          ...placedOrder.items[0],
+          unitPriceMinor: 5_000,
+          lineSubtotalMinor: 5_000,
+          vatMinor: 1_000,
+          lineTotalMinor: 6_000,
+        },
+      ],
+      subtotalMinor: 5_000,
+      vatMinor: 1_000,
+      totalMinor: 6_000,
+    }
+    vi.mocked(loginCustomer).mockResolvedValueOnce(gbCustomer)
+    vi.mocked(createOrder).mockResolvedValueOnce(serverOrder)
+    storeCart([cartItem])
+    renderApp()
+
+    await signIn(user, gbCustomer)
+    await openCartForOrder(user)
+
+    expect(await screen.findByTestId('order-total')).toHaveTextContent('£60.00')
+  })
+
+  it('excludes cart lines without a price in the delivery country', async () => {
+    const user = userEvent.setup()
+    vi.mocked(loginCustomer).mockResolvedValueOnce(gbCustomer)
+    vi.mocked(createOrder).mockResolvedValueOnce(placedOrder)
+    vi.mocked(fetchOrder).mockResolvedValue(placedOrder)
+    storeCart([
+      cartItem,
+      {
+        productId: '2',
+        name: 'Euro Only Lamp',
+        category: 'furniture',
+        prices: { gbpMinor: null, eurMinor: 8999 },
+        quantity: 2,
+        maxQuantity: 5,
+      },
+    ])
+    renderApp()
+
+    await signIn(user, gbCustomer)
+    await openCartForOrder(user, 3)
+
+    await waitFor(() =>
+      expect(createOrder).toHaveBeenCalledWith(gbCustomer.email, {
+        country: 'GB',
+        items: [{ productId: '1', quantity: 1 }],
+      }),
+    )
+  })
+
+  it('sends the applied coupon and lets the server price the order', async () => {
+    const user = userEvent.setup()
+    const couponCustomer: Customer = {
+      ...gbCustomer,
+      discountCoupons: [
+        { code: 'ALL25', discountPercentage: 25, category: null },
+      ],
+    }
+    vi.mocked(loginCustomer).mockResolvedValueOnce(couponCustomer)
+    vi.mocked(createOrder).mockResolvedValueOnce(placedOrder)
+    vi.mocked(fetchOrder).mockResolvedValue(placedOrder)
+    storeCart([cartItem])
+    renderApp()
+
+    await signIn(user, couponCustomer)
+    await user.click(
+      screen.getByRole('button', { name: 'Shopping cart, 1 item' }),
+    )
+    const cartDialog = screen.getByRole('dialog', { name: 'Shopping cart' })
+    await user.type(
+      within(cartDialog).getByLabelText('Discount coupon'),
+      'ALL25',
+    )
+    await user.click(
+      within(cartDialog).getByRole('button', { name: 'Place order' }),
+    )
+
+    await waitFor(() =>
+      expect(createOrder).toHaveBeenCalledWith(couponCustomer.email, {
+        country: 'GB',
+        items: [{ productId: '1', quantity: 1 }],
+        couponCode: 'ALL25',
+      }),
+    )
+  })
+
+  it('shows a server placement error in the cart', async () => {
+    const user = userEvent.setup()
+    vi.mocked(loginCustomer).mockResolvedValueOnce(gbCustomer)
+    vi.mocked(createOrder).mockRejectedValueOnce(
+      new OrdersApiError(400, 'Only 1 unit of Aurora Smart Speaker is available'),
+    )
+    storeCart([cartItem])
+    renderApp()
+
+    await signIn(user, gbCustomer)
+    await openCartForOrder(user)
+
+    expect(
+      await screen.findByRole('alert'),
+    ).toHaveTextContent('Only 1 unit of Aurora Smart Speaker is available')
+    expect(
+      screen.getByRole('dialog', { name: 'Shopping cart' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Shopping cart, 1 item' }),
+    ).toBeInTheDocument()
+  })
+
+  it('asks a customer to sign in again when the placement identity is rejected', async () => {
+    const user = userEvent.setup()
+    vi.mocked(loginCustomer).mockResolvedValueOnce(gbCustomer)
+    vi.mocked(createOrder).mockRejectedValueOnce(
+      new OrdersApiError(401, 'Unknown customer'),
+    )
+    storeCart([cartItem])
+    renderApp()
+
+    await signIn(user, gbCustomer)
+    await openCartForOrder(user)
+
+    const signInDialog = await screen.findByRole('dialog', { name: 'Sign in' })
+    expect(
+      within(signInDialog).getByText('Login to place the order'),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('dialog', { name: 'Shopping cart' }),
     ).not.toBeInTheDocument()
   })
 

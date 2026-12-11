@@ -279,6 +279,124 @@ describe('CartDialog', () => {
     expect(screen.getByTestId('cart-total')).toHaveTextContent('£95.99')
   })
 
+  it('disables Place order when the applied coupon gives no discount', async () => {
+    const user = userEvent.setup()
+    renderDialog([item()], 'GB', 20, false, [
+      {
+        code: 'FURNITURE20',
+        discountPercentage: 20,
+        category: 'furniture',
+      },
+    ])
+
+    await applyCoupon(user, 'FURNITURE20')
+
+    expect(
+      screen.getByText(
+        'Discount coupon FURNITURE20 does not apply to any items in your cart.',
+      ),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Place order' }),
+    ).toBeDisabled()
+  })
+
+  it('explains when a coupon rounds to no discount and blocks placement', async () => {
+    const user = userEvent.setup()
+    renderDialog(
+      [item({ prices: { gbpMinor: 1, eurMinor: 1 } })],
+      'GB',
+      20,
+      false,
+      [{ code: 'ALL25', discountPercentage: 25, category: null }],
+    )
+
+    await applyCoupon(user, 'ALL25')
+
+    expect(
+      screen.getByText(
+        'Discount coupon ALL25 gives no discount on these items.',
+      ),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Place order' }),
+    ).toBeDisabled()
+  })
+
+  it('disables Place order while the order is being submitted', () => {
+    render(
+      <CartDialog
+        items={[item()]}
+        country="GB"
+        vatPercent={20}
+        isVatPending={false}
+        appliedCouponCode={null}
+        onAppliedCouponCodeChange={() => {}}
+        onClose={() => {}}
+        onRemoveItem={() => {}}
+        onQuantityChange={() => {}}
+        onClear={() => {}}
+        onPlaceOrder={() => {}}
+        isPlacingOrder
+      />,
+    )
+
+    expect(
+      screen.getByRole('button', { name: 'Placing order…' }),
+    ).toBeDisabled()
+  })
+
+  it('shows a placement error inline', () => {
+    render(
+      <CartDialog
+        items={[item()]}
+        country="GB"
+        vatPercent={20}
+        isVatPending={false}
+        appliedCouponCode={null}
+        onAppliedCouponCodeChange={() => {}}
+        onClose={() => {}}
+        onRemoveItem={() => {}}
+        onQuantityChange={() => {}}
+        onClear={() => {}}
+        onPlaceOrder={() => {}}
+        placeOrderError="Only 1 unit of Aurora Smart Speaker is available"
+      />,
+    )
+
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Only 1 unit of Aurora Smart Speaker is available',
+    )
+  })
+
+  it('calculates VAT per line after each line gets its discount', async () => {
+    const user = userEvent.setup()
+    renderDialog(
+      [
+        item({ productId: '1', prices: { gbpMinor: 125, eurMinor: 125 } }),
+        item({
+          productId: '2',
+          name: 'Tiny Sticker',
+          category: null,
+          prices: { gbpMinor: 125, eurMinor: 125 },
+        }),
+      ],
+      'GB',
+      20,
+      false,
+      [{ code: 'ALL10', discountPercentage: 10, category: null }],
+    )
+
+    await applyCoupon(user, 'ALL10')
+
+    // Each line: 125 - round(12.5)=13 net -> VAT round(112 * 20%)=22.
+    // Summing per line gives £0.44 VAT and £2.68 total; charging VAT on the
+    // combined discounted total would wrongly give £0.45 and £2.70.
+    expect(screen.getByTestId('cart-discount')).toHaveTextContent('-£0.26')
+    expect(screen.getByTestId('cart-vat')).toHaveTextContent('£0.44')
+    expect(screen.getByTestId('cart-total')).toHaveTextContent('£2.68')
+  })
+
   it('recalculates the discount when the cart quantity changes', async () => {
     const user = userEvent.setup()
     renderDialog([item({ quantity: 2 })], 'GB', 20, false, [
@@ -397,7 +515,7 @@ describe('CartDialog', () => {
     expect(screen.getByTestId('cart-total')).toHaveTextContent('€110.69')
     expect(
       screen.getByText(
-        'Items not available in Ireland are excluded from the total.',
+        'Items not available in Ireland are excluded from the order.',
       ),
     ).toBeInTheDocument()
   })
@@ -412,7 +530,7 @@ describe('CartDialog', () => {
       'Not available in Ireland',
     )
     expect(
-      screen.queryByText(/excluded from the total/),
+      screen.queryByText(/excluded from the order/),
     ).not.toBeInTheDocument()
   })
 

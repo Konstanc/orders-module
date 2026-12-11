@@ -9,7 +9,7 @@ import { Pool } from 'pg';
 import type { Customer } from '../customers/customer.contract.js';
 import type { Database } from '../db/database.constants.js';
 import * as schema from '../db/schema.js';
-import { NoopOrderJobs } from './order-jobs.js';
+import type { OrderJobs } from './order-jobs.js';
 import { OrderTransitionsService } from './order-transitions.service.js';
 import { OrdersService } from './orders.service.js';
 import { VatService } from '../vat/vat.service.js';
@@ -26,6 +26,7 @@ describe.skipIf(!databaseUrl)('OrdersService (Postgres)', () => {
   let service: OrdersService;
   let customer: Customer;
   let otherCustomer: Customer;
+  const scheduleExpiry = vi.fn(async () => {});
   const customerIds: string[] = [];
   const productIds: string[] = [];
 
@@ -194,7 +195,14 @@ describe.skipIf(!databaseUrl)('OrdersService (Postgres)', () => {
       },
     ]);
 
-    const jobs = new NoopOrderJobs();
+    const jobs: OrderJobs = {
+      scheduleExpiry,
+      ensureExpiryJob: async () => {},
+      enqueueConfirmation: async () => {},
+      ensureConfirmationJob: async () => {},
+      getExpiryJobState: async () => 'missing',
+      getConfirmationJobState: async () => 'missing',
+    };
     const transitions = new OrderTransitionsService(db, jobs);
     const config = new ConfigService({
       ORDER_PAYMENT_TIMEOUT_MINUTES: '10',
@@ -206,6 +214,10 @@ describe.skipIf(!databaseUrl)('OrdersService (Postgres)', () => {
       jobs,
       config,
     );
+  });
+
+  beforeEach(() => {
+    scheduleExpiry.mockClear();
   });
 
   afterAll(async () => {
@@ -275,6 +287,18 @@ describe.skipIf(!databaseUrl)('OrdersService (Postgres)', () => {
     expect(Date.parse(order.expiresAt)).toBeGreaterThan(
       Date.parse(order.createdAt),
     );
+    // The expiry job delay comes from the database deadline, not a client
+    // clock: the configured window here is ten minutes.
+    expect(scheduleExpiry).toHaveBeenCalledWith(
+      order.id,
+      expect.any(Number),
+    );
+    const [, remainingMs] = scheduleExpiry.mock.calls.at(-1) as [
+      string,
+      number,
+    ];
+    expect(remainingMs).toBeGreaterThan(9 * 60 * 1000);
+    expect(remainingMs).toBeLessThanOrEqual(10 * 60 * 1000);
 
     const [stored] = await db
       .select()
@@ -335,6 +359,41 @@ describe.skipIf(!databaseUrl)('OrdersService (Postgres)', () => {
     });
   });
 
+  it('keeps the item snapshot after the product is deleted', async () => {
+    const productId = randomUUID();
+    await db.insert(schema.products).values({
+      id: productId,
+      name: 'Disposable Prop',
+      shortDescription: 'Deleted after the order is placed.',
+      inStock: 5,
+      allowSellingWhenOutOfStock: false,
+      category: 'furniture',
+    });
+    await db.insert(schema.priceList).values({
+      productId,
+      gbpMinor: 1_000,
+      eurMinor: null,
+    });
+    productIds.push(productId);
+
+    const order = await service.placeOrder(
+      customer,
+      sample([{ productId, quantity: 2 }]),
+    );
+
+    await db.delete(schema.products).where(eq(schema.products.id, productId));
+
+    const reloaded = await service.getOrder(customer.id, order.id);
+    expect(reloaded.items[0]).toMatchObject({
+      productId: null,
+      name: 'Disposable Prop',
+      category: 'furniture',
+      quantity: 2,
+      unitPriceMinor: 1_000,
+      lineSubtotalMinor: 2_000,
+    });
+  });
+
   it('rejects duplicate product IDs', async () => {
     await expect(
       service.placeOrder(
@@ -386,6 +445,17 @@ describe.skipIf(!databaseUrl)('OrdersService (Postgres)', () => {
         sample([{ productId: PRODUCTS.chair, quantity: 11 }]),
       ),
     ).rejects.toThrow('Only 10 units');
+  });
+
+  it('rejects quantities outside the supported range', async () => {
+    for (const quantity of [0, 100]) {
+      await expect(
+        service.placeOrder(
+          customer,
+          sample([{ productId: PRODUCTS.chair, quantity }]),
+        ),
+      ).rejects.toThrow('between 1 and 99');
+    }
   });
 
   it('rejects invalid, expired, and another customer coupon', async () => {
