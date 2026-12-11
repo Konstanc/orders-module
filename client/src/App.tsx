@@ -1,7 +1,11 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Navigate, Route, Routes, useNavigate } from 'react-router-dom'
-import type { Customer } from './api/customers'
+import {
+  CustomerLoginError,
+  loginCustomer,
+  type Customer,
+} from './api/customers'
 import { createOrder, OrdersApiError } from './api/orders'
 import type { Product } from './api/products'
 import { fetchVatRates } from './api/vat'
@@ -23,13 +27,23 @@ import {
   type CountryCode,
 } from './lib/countries'
 import { buildCreateOrderItems } from './lib/orders'
+import { getPriceMinorForCountry } from './lib/products'
+import {
+  clearStoredCustomerEmail,
+  loadStoredCustomerEmail,
+  storeCustomerEmail,
+} from './lib/session'
 import { getVatRatePercent } from './lib/vat'
 import OrderDetailPage from './pages/OrderDetailPage'
+import OrdersPage from './pages/OrdersPage'
 import ProductsPage from './pages/ProductsPage'
 
 function App() {
   const [country, setCountry] = useState<CountryCode>(loadStoredCountry)
   const [customer, setCustomer] = useState<Customer | null>(null)
+  const [isRestoringCustomer, setIsRestoringCustomer] = useState(
+    () => loadStoredCustomerEmail() !== null,
+  )
   // Why the sign-in dialog is open: the customer opened it, or they need to
   // place an order. null means it is closed.
   const [signInReason, setSignInReason] = useState<'manual' | 'order' | null>(
@@ -50,6 +64,50 @@ function App() {
     queryFn: ({ signal }) => fetchVatRates({ signal }),
   })
   const vatPercent = getVatRatePercent(vatRates, country)
+
+  // The stored email is only a demo identity, not a session token. Re-check it
+  // with the API so a reload keeps the customer signed in without blocking the
+  // first render with a signed-out prompt.
+  useEffect(() => {
+    const storedEmail = loadStoredCustomerEmail()
+
+    if (storedEmail === null) {
+      return
+    }
+
+    let isCurrent = true
+
+    void loginCustomer(storedEmail)
+      .then((restoredCustomer) => {
+        if (!isCurrent) {
+          return
+        }
+
+        setCustomer(restoredCustomer)
+        setCountry(restoredCustomer.deliveryCountry)
+        storeCountry(restoredCustomer.deliveryCountry)
+        setAppliedCouponCode(null)
+      })
+      .catch((reason: unknown) => {
+        if (!isCurrent) {
+          return
+        }
+
+        // A remembered email that the API no longer recognises is stale.
+        if (reason instanceof CustomerLoginError && reason.status === 401) {
+          clearStoredCustomerEmail()
+        }
+      })
+      .finally(() => {
+        if (isCurrent) {
+          setIsRestoringCustomer(false)
+        }
+      })
+
+    return () => {
+      isCurrent = false
+    }
+  }, [])
 
   function changeCountry(nextCountry: CountryCode) {
     setPlaceOrderError(null)
@@ -136,8 +194,13 @@ function App() {
     const coupon = appliedCouponCode
       ? findDiscountCoupon(customer.discountCoupons, appliedCouponCode)
       : null
+    // Only lines that are actually part of the request count. A category coupon
+    // that matches an excluded line is a no-op for this order.
+    const orderedCartItems = cart.items.filter(
+      (item) => getPriceMinorForCountry(item, country) !== null,
+    )
 
-    if (coupon && getDiscountMinor(cart.items, country, coupon) === 0) {
+    if (coupon && getDiscountMinor(orderedCartItems, country, coupon) === 0) {
       setPlaceOrderError(
         `Discount coupon ${coupon.code} gives no discount on these items.`,
       )
@@ -190,6 +253,7 @@ function App() {
   function signIn(nextCustomer: Customer) {
     setPlaceOrderError(null)
     setCustomer(nextCustomer)
+    storeCustomerEmail(nextCustomer.email)
     // A customer's delivery country becomes the storefront's active country.
     changeCountry(nextCustomer.deliveryCountry)
     // A coupon belongs to the customer who signed in, so start with none.
@@ -202,11 +266,25 @@ function App() {
     setSignInReason(null)
     setAppliedCouponCode(null)
     setPlaceOrderError(null)
+    clearStoredCustomerEmail()
     // Order data belongs to the signed-in customer; do not leak it to the next.
     queryClient.removeQueries({ queryKey: ['orders'] })
     queryClient.removeQueries({ queryKey: ['order'] })
+    queryClient.removeQueries({ queryKey: ['order-status'] })
     // The cart belongs to the signed-in shopper; don't leak it to the next one.
     cart.clear()
+  }
+
+  if (isRestoringCustomer) {
+    return (
+      <div className="flex min-h-screen flex-col">
+        <main className="mx-auto flex w-full max-w-5xl flex-1 items-start px-4 py-8 sm:px-6">
+          <p role="status" className="text-sm text-gray-500">
+            Restoring your session…
+          </p>
+        </main>
+      </div>
+    )
   }
 
   return (
@@ -233,6 +311,10 @@ function App() {
                 onAddToCart={addToCart}
               />
             }
+          />
+          <Route
+            path="/orders"
+            element={<OrdersPage customer={customer} onSignIn={openSignIn} />}
           />
           <Route
             path="/orders/:orderId"

@@ -4,16 +4,28 @@ import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
-import { loginCustomer, type Customer } from './api/customers'
+import {
+  CustomerLoginError,
+  loginCustomer,
+  type Customer,
+} from './api/customers'
 import {
   createOrder,
   fetchOrder,
+  fetchOrders,
+  fetchOrderStatus,
   OrdersApiError,
+  requestRefund,
+  simulatePayment,
   type Order,
 } from './api/orders'
 import { fetchProducts, type Product } from './api/products'
 import { fetchVatRates } from './api/vat'
 import { CART_STORAGE_KEY, storeCart, type CartItem } from './lib/cart'
+import {
+  CUSTOMER_EMAIL_STORAGE_KEY,
+  storeCustomerEmail,
+} from './lib/session'
 
 vi.mock('./api/products', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./api/products')>()
@@ -49,6 +61,10 @@ vi.mock('./api/orders', async (importOriginal) => {
     ...actual,
     createOrder: vi.fn(),
     fetchOrder: vi.fn(),
+    fetchOrders: vi.fn(),
+    fetchOrderStatus: vi.fn(),
+    requestRefund: vi.fn(),
+    simulatePayment: vi.fn(),
   }
 })
 
@@ -63,7 +79,52 @@ const customer: Customer = {
   discountCoupons: [],
 }
 
-function renderApp() {
+const orderStatus = {
+  id: '9f1d7c1e-4f6a-4c2b-8a3d-1a2b3c4d5e01',
+  status: 'awaiting_payment',
+  paymentStatus: 'pending',
+  expiresAt: '2026-12-11T10:10:00.000Z',
+  paidAt: null,
+  refundedAt: null,
+  availableActions: { canPay: true, canRefund: false },
+} as const
+
+const directOrder: Order = {
+  id: '9f1d7c1e-4f6a-4c2b-8a3d-1a2b3c4d5e01',
+  status: 'awaiting_payment',
+  paymentStatus: 'pending',
+  deliveryCountry: 'GB',
+  currency: 'GBP',
+  items: [
+    {
+      productId: '1',
+      name: 'Aurora Smart Speaker',
+      category: 'electronics',
+      quantity: 1,
+      unitPriceMinor: 7_999,
+      lineSubtotalMinor: 7_999,
+      discountMinor: 0,
+      vatRatePercent: 20,
+      vatMinor: 1_600,
+      lineTotalMinor: 9_599,
+    },
+  ],
+  subtotalMinor: 7_999,
+  discountMinor: 0,
+  vatMinor: 1_600,
+  totalMinor: 9_599,
+  vatRatePercent: 20,
+  coupon: null,
+  createdAt: '2026-12-11T10:00:00.000Z',
+  updatedAt: '2026-12-11T10:00:00.000Z',
+  expiresAt: '2026-12-11T10:10:00.000Z',
+  paidAt: null,
+  refundedAt: null,
+  refundAmountMinor: null,
+  availableActions: { canPay: true, canRefund: false },
+}
+
+function renderApp(initialEntries: string[] = ['/products']) {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false, gcTime: 0 },
@@ -72,7 +133,7 @@ function renderApp() {
 
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={['/products']}>
+      <MemoryRouter initialEntries={initialEntries}>
         <App />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -106,6 +167,10 @@ beforeEach(() => {
     ])
   vi.mocked(createOrder).mockReset()
   vi.mocked(fetchOrder).mockReset()
+  vi.mocked(fetchOrders).mockReset().mockResolvedValue([])
+  vi.mocked(fetchOrderStatus).mockReset().mockResolvedValue(orderStatus)
+  vi.mocked(requestRefund).mockReset()
+  vi.mocked(simulatePayment).mockReset()
 })
 
 describe('App sign in', () => {
@@ -913,5 +978,91 @@ describe('App shopping cart', () => {
     expect(JSON.parse(localStorage.getItem(CART_STORAGE_KEY) ?? 'null')).toEqual(
       [],
     )
+  })
+})
+
+describe('App orders and stored identity', () => {
+  it('restores the stored identity on startup', async () => {
+    storeCustomerEmail(customer.email)
+    renderApp()
+
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Restoring your session…',
+    )
+    expect(
+      screen.queryByRole('button', { name: 'Sign in' }),
+    ).not.toBeInTheDocument()
+
+    expect(await screen.findByText(customer.name)).toBeInTheDocument()
+    expect(loginCustomer).toHaveBeenCalledWith(customer.email)
+  })
+
+  it('clears a stored identity the API no longer recognises', async () => {
+    storeCustomerEmail(customer.email)
+    vi.mocked(loginCustomer).mockRejectedValueOnce(
+      new CustomerLoginError(401),
+    )
+    renderApp()
+
+    expect(
+      await screen.findByRole('button', { name: 'Sign in' }),
+    ).toBeInTheDocument()
+    expect(
+      localStorage.getItem(CUSTOMER_EMAIL_STORAGE_KEY),
+    ).toBeNull()
+  })
+
+  it('opens the orders page from the header and clears it on sign-out', async () => {
+    const user = userEvent.setup()
+    renderApp()
+
+    await signIn(user)
+
+    await user.click(screen.getByRole('link', { name: 'Orders' }))
+
+    expect(
+      await screen.findByText('You have not placed any orders yet.'),
+    ).toBeInTheDocument()
+    expect(fetchOrders).toHaveBeenCalledWith(customer.email, {
+      signal: expect.any(AbortSignal),
+    })
+    expect(localStorage.getItem(CUSTOMER_EMAIL_STORAGE_KEY)).toBe(
+      customer.email,
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Sign out' }))
+
+    expect(
+      localStorage.getItem(CUSTOMER_EMAIL_STORAGE_KEY),
+    ).toBeNull()
+  })
+
+  it('keeps the requested order route after signing in', async () => {
+    const user = userEvent.setup()
+    const initialEntries = [`/orders/${directOrder.id}`]
+    vi.mocked(fetchOrder).mockResolvedValue(directOrder)
+    renderApp(initialEntries)
+
+    expect(
+      screen.getByText('Sign in to view this order.'),
+    ).toBeInTheDocument()
+
+    await user.click(
+      within(screen.getByRole('main')).getByRole('button', {
+        name: 'Sign in',
+      }),
+    )
+    const dialog = screen.getByRole('dialog', { name: 'Sign in' })
+    await user.type(within(dialog).getByLabelText('Email'), customer.email)
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Sign in' }),
+    )
+
+    expect(
+      await screen.findByRole('heading', { name: '#9F1D7C1E' }),
+    ).toBeInTheDocument()
+    expect(fetchOrder).toHaveBeenCalledWith(customer.email, directOrder.id, {
+      signal: expect.any(AbortSignal),
+    })
   })
 })

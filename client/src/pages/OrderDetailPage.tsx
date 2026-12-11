@@ -1,25 +1,29 @@
-import { useQuery } from '@tanstack/react-query'
+import { useEffect, useRef, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import type { Customer } from '../api/customers'
-import { fetchOrder, OrdersApiError, type Order } from '../api/orders'
-import { getCountry, getCountryName } from '../lib/countries'
+import {
+  fetchOrder,
+  fetchOrderStatus,
+  OrdersApiError,
+  requestRefund,
+  simulatePayment,
+  type Order,
+  type SimulatePaymentRequest,
+} from '../api/orders'
+import OrderStatusBadge from '../components/OrderStatusBadge'
+import RefundDialog from '../components/RefundDialog'
+import { getCountryName } from '../lib/countries'
 import {
   formatOrderAmount,
-  getOrderStatusLabel,
-  getPaymentStatusLabel,
+  formatOrderDate,
+  getRemainingTime,
   getShortOrderReference,
 } from '../lib/orders'
 
 type OrderDetailPageProps = {
   customer: Customer | null
   onSignIn: () => void
-}
-
-function formatOrderDate(order: Order, value: string): string {
-  return new Intl.DateTimeFormat(getCountry(order.deliveryCountry).locale, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  }).format(new Date(value))
 }
 
 /**
@@ -47,15 +51,31 @@ function getOrderFromNavigationState(
     : undefined
 }
 
+function getActionErrorMessage(error: unknown): string {
+  if (error instanceof OrdersApiError) {
+    return error.message
+  }
+
+  return error instanceof Error
+    ? error.message
+    : 'Could not update the order. Please try again.'
+}
+
 function OrderDetailPage({ customer, onSignIn }: OrderDetailPageProps) {
   const { orderId = '' } = useParams<{ orderId: string }>()
   const location = useLocation()
+  const queryClient = useQueryClient()
   const email = customer?.email ?? ''
   const navigationOrder = getOrderFromNavigationState(
     location.state,
     email,
     orderId,
   )
+  const [now, setNow] = useState(() => new Date())
+  const [isRefundDialogOpen, setIsRefundDialogOpen] = useState(false)
+  const [paymentNotice, setPaymentNotice] = useState<string | null>(null)
+  const lastStatusSignatureRef = useRef<string | null>(null)
+
   const {
     data: order,
     isPending,
@@ -71,6 +91,121 @@ function OrderDetailPage({ customer, onSignIn }: OrderDetailPageProps) {
     initialData: navigationOrder,
     staleTime: 30_000,
   })
+
+  const { data: status } = useQuery({
+    queryKey: ['order-status', email, orderId],
+    queryFn: ({ signal }) => fetchOrderStatus(email, orderId, { signal }),
+    enabled: customer !== null && orderId !== '' && order !== undefined,
+    // Poll only while the server says payment is still possible. The countdown
+    // is display-only; the status response is authoritative.
+    refetchInterval: (query) =>
+      query.state.data?.availableActions.canPay ? 5_000 : false,
+  })
+
+  const paymentMutation = useMutation({
+    mutationFn: (outcome: SimulatePaymentRequest['outcome']) =>
+      simulatePayment(email, orderId, outcome),
+    onMutate: () => {
+      setPaymentNotice(null)
+    },
+    onSuccess: (updated) => {
+      queryClient.setQueryData(['order', email, orderId], updated)
+      void queryClient.invalidateQueries({
+        queryKey: ['order-status', email, orderId],
+      })
+      void queryClient.invalidateQueries({ queryKey: ['orders', email] })
+      setPaymentNotice(
+        updated.paymentStatus === 'paid'
+          ? 'The simulated payment succeeded.'
+          : 'The simulated payment failed. You can try again.',
+      )
+    },
+  })
+
+  const refundMutation = useMutation({
+    mutationFn: () => requestRefund(email, orderId),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(['order', email, orderId], updated)
+      void queryClient.invalidateQueries({
+        queryKey: ['order-status', email, orderId],
+      })
+      void queryClient.invalidateQueries({ queryKey: ['orders', email] })
+      setIsRefundDialogOpen(false)
+    },
+  })
+
+  // Keep the countdown ticking while the order still has a payment window.
+  const orderStatus = order?.status
+
+  useEffect(() => {
+    if (orderStatus !== 'awaiting_payment') {
+      return
+    }
+
+    const timer = window.setInterval(() => setNow(new Date()), 1_000)
+    return () => window.clearInterval(timer)
+  }, [orderStatus])
+
+  // A status poll can discover an expiry sweep or a payment made elsewhere
+  // before the detail query is refetched. Reflect the change immediately.
+  useEffect(() => {
+    if (!status || !order) {
+      return
+    }
+
+    // Acting on the same poll result more than once can cause a refetch loop
+    // if a temporarily stale detail response disagrees with the status.
+    const signature = [
+      status.status,
+      status.paymentStatus,
+      status.paidAt,
+      status.refundedAt,
+      status.availableActions.canPay,
+      status.availableActions.canRefund,
+    ].join('|')
+
+    if (lastStatusSignatureRef.current === signature) {
+      return
+    }
+
+    lastStatusSignatureRef.current = signature
+
+    const statusChanged =
+      status.status !== order.status ||
+      status.paymentStatus !== order.paymentStatus
+    const actionsChanged =
+      status.availableActions.canPay !== order.availableActions.canPay ||
+      status.availableActions.canRefund !== order.availableActions.canRefund
+    const timestampsChanged =
+      status.paidAt !== order.paidAt || status.refundedAt !== order.refundedAt
+
+    if (!statusChanged && !actionsChanged && !timestampsChanged) {
+      return
+    }
+
+    if (statusChanged) {
+      // Let the detail endpoint supply the full new state rather than copying a
+      // possibly older poll response over a fresh payment/refund result.
+      void queryClient.invalidateQueries({
+        queryKey: ['order', email, orderId],
+      })
+      void queryClient.invalidateQueries({ queryKey: ['orders', email] })
+      return
+    }
+
+    queryClient.setQueryData<Order>(
+      ['order', email, orderId],
+      (current) =>
+        current
+          ? {
+              ...current,
+              paidAt: status.paidAt,
+              refundedAt: status.refundedAt,
+              availableActions: status.availableActions,
+            }
+          : current,
+    )
+  }, [status, order, email, orderId, queryClient])
 
   if (customer === null) {
     return (
@@ -134,6 +269,20 @@ function OrderDetailPage({ customer, onSignIn }: OrderDetailPageProps) {
     )
   }
 
+  const remaining = getRemainingTime(order.expiresAt, now)
+  // availableActions is computed by the server with the database clock. If it
+  // says payment is closed, a later status poll must win over stale detail data.
+  const canPay =
+    order.availableActions.canPay &&
+    (status?.availableActions.canPay ?? true)
+  const canRefund = order.availableActions.canRefund
+  const paymentError = paymentMutation.isError
+    ? getActionErrorMessage(paymentMutation.error)
+    : null
+  const refundError = refundMutation.isError
+    ? getActionErrorMessage(refundMutation.error)
+    : null
+
   return (
     <section>
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -146,12 +295,11 @@ function OrderDetailPage({ customer, onSignIn }: OrderDetailPageProps) {
           </h1>
         </div>
         <div className="flex flex-wrap gap-1.5">
-          <span className="rounded-sm bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-700">
-            {getOrderStatusLabel(order.status)}
-          </span>
-          <span className="rounded-sm bg-gray-100 px-2 py-0.5 text-xs font-medium text-gray-700">
-            Payment: {getPaymentStatusLabel(order.paymentStatus)}
-          </span>
+          <OrderStatusBadge status={order.status} />
+          <OrderStatusBadge
+            status={order.paymentStatus}
+            kind="payment"
+          />
         </div>
       </div>
 
@@ -187,6 +335,19 @@ function OrderDetailPage({ customer, onSignIn }: OrderDetailPageProps) {
             )}
           </dd>
         </div>
+        {order.status === 'awaiting_payment' && (
+          <div className="flex items-center justify-between gap-3 sm:justify-start">
+            <dt className="text-gray-600">Time remaining</dt>
+            <dd
+              data-testid="order-countdown"
+              className={`font-medium tabular-nums ${
+                canPay ? 'text-gray-900' : 'text-red-700'
+              }`}
+            >
+              {canPay ? remaining.label : 'Payment window closed'}
+            </dd>
+          </div>
+        )}
       </dl>
 
       <div className="mt-6 overflow-x-auto rounded border border-gray-200 bg-white">
@@ -285,17 +446,173 @@ function OrderDetailPage({ customer, onSignIn }: OrderDetailPageProps) {
         </div>
       </dl>
 
-      <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-        <Link
-          to="/products"
-          className="rounded-sm border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50"
+      {order.status === 'awaiting_payment' && canPay && (
+        <section
+          aria-labelledby="payment-heading"
+          className="mt-6 rounded border border-gray-200 bg-white p-4"
         >
-          Continue shopping
-        </Link>
+          <h2
+            id="payment-heading"
+            className="text-base font-semibold tracking-tight text-gray-900"
+          >
+            Payment
+          </h2>
+          <p className="mt-1 text-sm text-gray-500">
+            This is a simulated payment. Payment window closes in{' '}
+            {remaining.label}.
+          </p>
+
+          {paymentNotice && !paymentError && (
+            <p role="status" className="mt-2 text-sm text-gray-700">
+              {paymentNotice}
+            </p>
+          )}
+
+          {paymentError && (
+            <p role="alert" className="mt-2 text-sm text-red-700">
+              {paymentError}
+            </p>
+          )}
+
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={() => paymentMutation.mutate('success')}
+              disabled={paymentMutation.isPending}
+              className="rounded-sm bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {paymentMutation.isPending &&
+              paymentMutation.variables === 'success'
+                ? 'Processing payment…'
+                : 'Pay now (simulate success)'}
+            </button>
+            <button
+              type="button"
+              onClick={() => paymentMutation.mutate('failure')}
+              disabled={paymentMutation.isPending}
+              className="rounded-sm border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {paymentMutation.isPending &&
+              paymentMutation.variables === 'failure'
+                ? 'Simulating failure…'
+                : 'Simulate failed payment'}
+            </button>
+          </div>
+        </section>
+      )}
+
+      {order.status === 'awaiting_payment' && !canPay && (
+        <div
+          role="status"
+          className="mt-6 rounded border border-gray-200 bg-gray-50 p-4"
+        >
+          <p className="text-sm font-medium text-gray-900">
+            The payment window for this order has closed.
+          </p>
+          <p className="mt-1 text-sm text-gray-600">
+            It will be marked as expired shortly. No payment was taken.
+          </p>
+        </div>
+      )}
+
+      {order.status === 'expired' && (
+        <div
+          role="status"
+          className="mt-6 rounded border border-gray-200 bg-gray-50 p-4"
+        >
+          <p className="text-sm font-medium text-gray-900">
+            This order expired.
+          </p>
+          <p className="mt-1 text-sm text-gray-600">
+            The payment window closed on{' '}
+            {formatOrderDate(order, order.expiresAt)}. No payment was taken.
+          </p>
+        </div>
+      )}
+
+      {order.status === 'confirmed' && canRefund && (
+        <section
+          aria-labelledby="refund-heading"
+          className="mt-6 rounded border border-gray-200 bg-white p-4"
+        >
+          <h2
+            id="refund-heading"
+            className="text-base font-semibold tracking-tight text-gray-900"
+          >
+            Refund
+          </h2>
+          <p className="mt-1 text-sm text-gray-500">
+            Request a full refund for this order. The refund is simulated.
+          </p>
+          {refundError && !isRefundDialogOpen && (
+            <p role="alert" className="mt-2 text-sm text-red-700">
+              {refundError}
+            </p>
+          )}
+          <button
+            type="button"
+            onClick={() => setIsRefundDialogOpen(true)}
+            disabled={refundMutation.isPending}
+            className="mt-3 rounded-sm border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Request full refund
+          </button>
+        </section>
+      )}
+
+      {order.status === 'refunded' && (
+        <div
+          role="status"
+          className="mt-6 rounded border border-blue-200 bg-blue-50 p-4"
+        >
+          <p className="text-sm font-medium text-blue-900">
+            This order was refunded.
+          </p>
+          <p className="mt-1 text-sm text-blue-800">
+            {order.refundAmountMinor === null
+              ? 'The full order amount was refunded.'
+              : `${formatOrderAmount(order, order.refundAmountMinor)} was refunded`}
+            {order.refundedAt
+              ? ` on ${formatOrderDate(order, order.refundedAt)}.`
+              : '.'}
+          </p>
+        </div>
+      )}
+
+      <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-2">
+          <Link
+            to="/orders"
+            className="rounded-sm border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50"
+          >
+            Back to orders
+          </Link>
+          <Link
+            to="/products"
+            className="rounded-sm border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-600 hover:bg-gray-50"
+          >
+            Continue shopping
+          </Link>
+        </div>
         <p className="text-xs text-gray-500">
           Amounts shown are the amounts recorded on the order.
         </p>
       </div>
+
+      {isRefundDialogOpen && (
+        <RefundDialog
+          order={order}
+          onClose={() => {
+            if (!refundMutation.isPending) {
+              setIsRefundDialogOpen(false)
+              refundMutation.reset()
+            }
+          }}
+          onConfirm={() => refundMutation.mutate()}
+          isSubmitting={refundMutation.isPending}
+          error={refundError}
+        />
+      )}
     </section>
   )
 }

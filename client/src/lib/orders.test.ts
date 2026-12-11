@@ -3,8 +3,10 @@ import type { CartItem } from './cart'
 import {
   buildCreateOrderItems,
   formatOrderAmount,
+  formatOrderDate,
   getOrderStatusLabel,
   getPaymentStatusLabel,
+  getRemainingTime,
   getShortOrderReference,
 } from './orders'
 
@@ -83,5 +85,41 @@ describe('order presentation helpers', () => {
     expect(
       getShortOrderReference('9f1d7c1e-4f6a-4c2b-8a3d-1a2b3c4d5e01'),
     ).toBe('#9F1D7C1E')
+  })
+
+  it('formats dates with the delivery country locale', () => {
+    expect(
+      formatOrderDate(
+        { deliveryCountry: 'GB' },
+        '2026-12-11T10:00:00.000Z',
+      ),
+    ).toContain('2026')
+  })
+
+  it('reports the time left before the payment deadline', () => {
+    expect(
+      getRemainingTime(
+        '2026-12-11T10:10:00.000Z',
+        new Date('2026-12-11T10:00:30.000Z'),
+      ),
+    ).toEqual({ label: '9m 30s', expired: false })
+  })
+
+  it('rounds a sub-second remainder up instead of showing zero', () => {
+    expect(
+      getRemainingTime(
+        '2026-12-11T10:00:00.001Z',
+        new Date('2026-12-11T10:00:00.000Z'),
+      ),
+    ).toEqual({ label: '0m 01s', expired: false })
+  })
+
+  it('marks a past deadline as expired', () => {
+    expect(
+      getRemainingTime(
+        '2026-12-11T10:00:00.000Z',
+        new Date('2026-12-11T10:00:01.000Z'),
+      ),
+    ).toEqual({ label: 'Expired', expired: true })
   })
 })

@@ -50,6 +50,48 @@ export function getShortOrderReference(orderId: string): string {
   return `#${orderId.slice(0, 8).toUpperCase()}`
 }
 
+/**
+ * Time left until the payment deadline. The countdown is display-only: the
+ * server decides whether payment is still allowed using the database clock.
+ */
+export function getRemainingTime(
+  expiresAt: string,
+  now: Date | number = new Date(),
+): { label: string; expired: boolean } {
+  const expiresAtMs = new Date(expiresAt).getTime()
+  const nowMs = typeof now === 'number' ? now : now.getTime()
+  const remainingMs = expiresAtMs - nowMs
+
+  if (!Number.isFinite(expiresAtMs)) {
+    return { label: 'Unknown', expired: false }
+  }
+
+  if (remainingMs <= 0) {
+    return { label: 'Expired', expired: true }
+  }
+
+  // Round up so the countdown does not show zero while time is still left.
+  const totalSeconds = Math.ceil(remainingMs / 1000)
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+
+  return {
+    label: `${minutes}m ${seconds.toString().padStart(2, '0')}s`,
+    expired: false,
+  }
+}
+
+/** Formats an order timestamp in the locale of its delivery country. */
+export function formatOrderDate(
+  order: Pick<Order, 'deliveryCountry'>,
+  value: string,
+): string {
+  return new Intl.DateTimeFormat(getCountry(order.deliveryCountry).locale, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+  }).format(new Date(value))
+}
+
 const orderAmountFormatters = new Map<string, Intl.NumberFormat>()
 
 /**
