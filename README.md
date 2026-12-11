@@ -78,6 +78,7 @@ Server details are in [`server/README.md`](server/README.md) and client details 
 - Not changing the `inStock` count of a product after an order is placed. I believe product delivery/management should handle this.
 - Email confirmation is simulated, no real emails are sent.
 - Payment is simulated in a very simple way.
+- No production build created. Running in dev mode for now.
 
 ## Business assumptions
 
