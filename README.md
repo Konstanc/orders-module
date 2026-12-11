@@ -13,6 +13,9 @@ delivers simulated confirmation emails.
 | `db`     | Docker Compose services for Postgres and Redis            |
 | `doc`    | Implementation plans and design notes                    |
 
+See [`doc/architecture.md`](doc/architecture.md) for a high-level production
+architecture diagram, component responsibilities, and data flows.
+
 ## Run locally
 
 Requires Node 20.19+ or 22.12+ and Docker.
