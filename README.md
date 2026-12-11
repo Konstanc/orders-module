@@ -56,7 +56,7 @@ Server details are in [`server/README.md`](server/README.md) and client details 
 ## Implementation notes
 
 - Choosing PostgreSQL because why not, differences with other DBs are negligible in this case, and I believe a relational DB will work here.
-- To be sure DB is set up as expected let's put in docker.
+- To be sure DB is set up as expected let's put it in docker.
 - We'll use a framework as we do not want to reimplement everything ourselves. In a real project I would use same framework as other modules so anyone in the team will be familiar with every module unless we need something peculiar for this part. So here let it be NestJS and Drizzle for ORM.
 - We are tight in time for the assessment task so no deep tuning is done. Defaults and "good enough" often is used to implement the first version in time. For example, AI-coded docker setup was used with little to no tuning. This should be carefully reviewed or hand-made in production.
 - Not sure if the Orders module should use a separate DB from the existing one with customers and products for storing its data. I'll use the same DB for simplicity.
