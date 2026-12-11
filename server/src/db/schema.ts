@@ -369,12 +369,15 @@ export const orderEmailsRelations = relations(orderEmails, ({ one }) => ({
   }),
 }));
 
-export const discountCouponsRelations = relations(discountCoupons, ({ one }) => ({
-  customer: one(customers, {
-    fields: [discountCoupons.customerId],
-    references: [customers.id],
+export const discountCouponsRelations = relations(
+  discountCoupons,
+  ({ one }) => ({
+    customer: one(customers, {
+      fields: [discountCoupons.customerId],
+      references: [customers.id],
+    }),
   }),
-}));
+);
 
 export const productsRelations = relations(products, ({ one }) => ({
   priceList: one(priceList, {

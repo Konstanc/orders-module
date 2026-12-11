@@ -10,17 +10,10 @@ import type { CustomerCurrency } from '../customers/customer.contract.js';
  * server code into the browser bundle.
  */
 export type OrderStatus =
-  | 'awaiting_payment'
-  | 'confirmed'
-  | 'expired'
-  | 'refunded';
+  'awaiting_payment' | 'confirmed' | 'expired' | 'refunded';
 
 export type PaymentStatus =
-  | 'pending'
-  | 'failed'
-  | 'paid'
-  | 'expired'
-  | 'refunded';
+  'pending' | 'failed' | 'paid' | 'expired' | 'refunded';
 
 export type EmailStatus = 'pending' | 'sent' | 'failed';
 

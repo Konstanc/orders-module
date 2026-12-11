@@ -4,6 +4,7 @@ import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { CustomersModule } from './customers/customers.module.js';
 import { DatabaseModule } from './db/database.module.js';
+import { OrdersModule } from './orders/orders.module.js';
 import { ProductsModule } from './products/products.module.js';
 import { VatModule } from './vat/vat.module.js';
 
@@ -14,6 +15,7 @@ import { VatModule } from './vat/vat.module.js';
     CustomersModule,
     ProductsModule,
     VatModule,
+    OrdersModule,
   ],
   controllers: [AppController],
   providers: [AppService],

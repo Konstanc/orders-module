@@ -88,6 +88,18 @@ The e2e suite boots the full app without a database: seeding is disabled and
 the routes it exercises do not query Postgres, so no test database needs to be
 created.
 
+The order-transition integration tests run against a real Postgres database.
+They are skipped when `ORDERS_TEST_DATABASE_URL` is not set; point it at the
+development database and run the suite:
+
+```bash
+$ ORDERS_TEST_DATABASE_URL=postgresql://devuser:devpassword@localhost:5432/fena_db npm test
+```
+
+The integration spec applies pending migrations and removes the orders and
+customer it creates. On PowerShell, set the variable with
+`$env:ORDERS_TEST_DATABASE_URL = 'postgresql://...'` before `npm test`.
+
 ## Deployment
 
 When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
