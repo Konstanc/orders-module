@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it, vi } from 'vitest'
 import type { Customer } from '../api/customers'
 import { DEFAULT_COUNTRY, type CountryCode } from '../lib/countries'
@@ -29,15 +30,17 @@ function HeaderHarness({
   const [country, setCountry] = useState<CountryCode>(DEFAULT_COUNTRY)
 
   return (
-    <Header
-      country={country}
-      customer={signedInCustomer}
-      cartItemCount={cartItemCount}
-      onCountryChange={setCountry}
-      onOpenCart={onOpenCart}
-      onSignIn={() => {}}
-      onSignOut={() => {}}
-    />
+    <MemoryRouter>
+      <Header
+        country={country}
+        customer={signedInCustomer}
+        cartItemCount={cartItemCount}
+        onCountryChange={setCountry}
+        onOpenCart={onOpenCart}
+        onSignIn={() => {}}
+        onSignOut={() => {}}
+      />
+    </MemoryRouter>
   )
 }
 
@@ -200,6 +203,45 @@ describe('Header', () => {
     expect(
       screen.queryByRole('button', { name: 'Sign in' }),
     ).not.toBeInTheDocument()
+  })
+
+  it('shows the orders link only while signed in', () => {
+    const { rerender } = render(
+      <MemoryRouter>
+        <Header
+          country={DEFAULT_COUNTRY}
+          customer={null}
+          cartItemCount={0}
+          onCountryChange={() => {}}
+          onOpenCart={() => {}}
+          onSignIn={() => {}}
+          onSignOut={() => {}}
+        />
+      </MemoryRouter>,
+    )
+
+    expect(
+      screen.queryByRole('link', { name: 'Orders' }),
+    ).not.toBeInTheDocument()
+
+    rerender(
+      <MemoryRouter>
+        <Header
+          country={DEFAULT_COUNTRY}
+          customer={customer}
+          cartItemCount={0}
+          onCountryChange={() => {}}
+          onOpenCart={() => {}}
+          onSignIn={() => {}}
+          onSignOut={() => {}}
+        />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByRole('link', { name: 'Orders' })).toHaveAttribute(
+      'href',
+      '/orders',
+    )
   })
 
   it('shows the cart item count and opens the cart', async () => {

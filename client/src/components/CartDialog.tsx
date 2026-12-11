@@ -32,6 +32,10 @@ type CartDialogProps = {
   onQuantityChange: (productId: string, quantity: number) => void
   onClear: () => void
   onPlaceOrder: () => void
+  /** True while the create-order request is in flight. */
+  isPlacingOrder?: boolean
+  /** Server-side validation or transport error from the last placement attempt. */
+  placeOrderError?: string | null
 }
 
 function CartDialog({
@@ -47,6 +51,8 @@ function CartDialog({
   onQuantityChange,
   onClear,
   onPlaceOrder,
+  isPlacingOrder = false,
+  placeOrderError = null,
 }: CartDialogProps) {
   const titleId = useId()
   const couponInputId = useId()
@@ -74,25 +80,42 @@ function CartDialog({
     appliedCoupon?.category != null &&
     pricedItems.some((item) => item.category === appliedCoupon.category) &&
     pricedItems.some((item) => item.category !== appliedCoupon.category)
+  const couponAppliesToPricedLine =
+    appliedCoupon !== null &&
+    pricedItems.some(
+      (item) =>
+        appliedCoupon.category === null ||
+        item.category === appliedCoupon.category,
+    )
   const discountedNetMinor = Math.max(0, totalMinor - discountMinor)
-  // The discount reduces the net price first; VAT is calculated on what is
-  // left, so no VAT is charged on the discounted amount.
+  // A coupon that applies to no line, or whose rounded discount is zero on
+  // every line, produces no saving and must not block the customer with a
+  // request the server will reject.
+  const isNoOpCoupon = appliedCoupon !== null && discountMinor === 0
+  // VAT is calculated per line after that line's discount and then summed,
+  // matching the server. Calculating VAT on the discounted total instead can
+  // differ by a minor unit when a discount applies to several lines.
   const totalVatMinor =
     vatPercent === null
       ? null
-      : discountMinor > 0
-        ? calculateVat(discountedNetMinor, vatPercent).vatMinor
-        : // Without a discount, sum the VAT of each line so the total matches
-          // the line prices shown above.
-          items.reduce((total, item) => {
-            const unitPriceMinor = getPriceMinorForCountry(item, country)
+      : items.reduce((total, item) => {
+          const unitPriceMinor = getPriceMinorForCountry(item, country)
 
-            return unitPriceMinor === null
-              ? total
-              : total +
-                  calculateVat(unitPriceMinor * item.quantity, vatPercent)
-                    .vatMinor
-          }, 0)
+          if (unitPriceMinor === null) {
+            return total
+          }
+
+          const lineSubtotalMinor = unitPriceMinor * item.quantity
+          const lineDiscountMinor = appliedCoupon
+            ? getItemDiscountMinor(item, country, appliedCoupon)
+            : 0
+          const taxableMinor = Math.max(
+            0,
+            lineSubtotalMinor - lineDiscountMinor,
+          )
+
+          return total + calculateVat(taxableMinor, vatPercent).vatMinor
+        }, 0)
   const totalVatAmounts =
     totalVatMinor === null
       ? null
@@ -330,7 +353,9 @@ function CartDialog({
                 >
                   {discountMinor > 0
                     ? `Discount coupon ${appliedCoupon.code} applied.`
-                    : `Discount coupon ${appliedCoupon.code} does not apply to any items in your cart.`}
+                    : couponAppliesToPricedLine
+                      ? `Discount coupon ${appliedCoupon.code} gives no discount on these items.`
+                      : `Discount coupon ${appliedCoupon.code} does not apply to any items in your cart.`}
                 </p>
               )}
             </div>
@@ -422,7 +447,13 @@ function CartDialog({
 
           {hasUnpricedLines && !totalUnavailable && (
             <p className="mt-2 text-xs text-gray-500">
-              Items not available in {countryName} are excluded from the total.
+              Items not available in {countryName} are excluded from the order.
+            </p>
+          )}
+
+          {placeOrderError && (
+            <p role="alert" className="mt-3 text-xs text-red-700">
+              {placeOrderError}
             </p>
           )}
 
@@ -446,10 +477,10 @@ function CartDialog({
                 <button
                   type="button"
                   onClick={onPlaceOrder}
-                  disabled={isVatPending}
+                  disabled={isVatPending || isPlacingOrder || isNoOpCoupon}
                   className="rounded-sm bg-gray-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  Place order
+                  {isPlacingOrder ? 'Placing order…' : 'Place order'}
                 </button>
               )}
             </div>

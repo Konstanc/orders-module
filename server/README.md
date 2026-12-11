@@ -39,6 +39,124 @@ All routes are served under the `api` prefix, configured once in
 `src/app.setup.ts` (`app.setGlobalPrefix('api')`) and shared with the e2e suite.
 For example, the product catalogue is `GET http://localhost:3000/api/products`.
 
+### Orders API
+
+All order routes identify the customer with the demo-only header:
+
+```http
+X-Customer-Email: frank.herbert@dune.com
+```
+
+This is **not authentication**: anyone who knows a seeded email can act as that
+customer. There is no password, token, or session. The storefront keeps the
+signed-in email in `localStorage` so order pages survive a reload; that is a
+convenience for the demo, not a session, and signing out clears it.
+
+| Method | Path                                     | Purpose                                     |
+| ------ | ---------------------------------------- | ------------------------------------------- |
+| `POST` | `/api/orders`                            | Place an order                              |
+| `GET`  | `/api/orders`                            | List the customer's orders, newest first    |
+| `GET`  | `/api/orders/:orderId`                   | Full order details                          |
+| `GET`  | `/api/orders/:orderId/status`            | Lightweight status check                    |
+| `POST` | `/api/orders/:orderId/payments/simulate` | Simulate a payment (`success` or `failure`) |
+| `POST` | `/api/orders/:orderId/refunds`           | Request a full refund                       |
+
+Order pricing is calculated on the server from product IDs, quantities, the
+delivery country, and an optional coupon code; the client never sends prices.
+The payment window is configured by `ORDER_PAYMENT_TIMEOUT_MINUTES` (default
+`10`). Placement is not idempotent: retrying `POST /api/orders` can create a
+second order.
+
+Stock and coupons are validated when the order is placed, but neither is
+reserved or consumed. Stock is not decremented, so concurrent orders can
+oversell a product even though each request passed the stock check.
+
+#### Simulated payments and refunds
+
+Payment simulation never contacts a provider. `success` moves an order that is
+still awaiting payment to `confirmed` / `paid`, records `paidAt`, and queues a
+confirmation email. `failure` keeps the order awaiting payment, marks the
+payment `failed`, and lets the customer retry until the deadline. A payment
+attempt after the deadline transitions the order to `expired` / `expired` and
+returns `409`. Simulating success on an already-paid order is idempotent.
+
+Refunds are full-amount only. Only a `confirmed` / `paid` order can be refunded;
+the order becomes `refunded` / `refunded`, `refundAmountMinor` is set to the
+order total, and `refundedAt` is recorded. Repeating the refund is idempotent.
+Both simulated payments and refunds are logged with the amount.
+
+#### Expiry
+
+Every order stores its deadline in the database. Two mechanisms expire overdue
+orders, and both use the same conditional database update so they cannot produce
+different outcomes:
+
+- a BullMQ delayed job (`order-expiry`) gives near-exact expiry when Redis is
+  available, and
+- the database reconciliation sweep is the guaranteed fallback. It expires
+  overdue `awaiting_payment` orders in bounded batches with
+  `ORDER_RECONCILIATION_BATCH_SIZE` (default `100`).
+
+The delayed job is only an optimization. An early fire re-checks the database
+clock and reschedules itself; a missing or lost job is re-added by the sweep.
+
+### Background processing
+
+Expiry and confirmation-email delivery are guaranteed by a database
+reconciliation sweep, not by Redis:
+
+- `ORDER_RECONCILIATION_ENABLED` (default `true`) runs the sweep every
+  `ORDER_RECONCILIATION_INTERVAL_MS` (default 30s). It expires overdue orders in
+  bounded batches, repairs missing confirmation outbox rows for recently paid
+  orders, and delivers due emails.
+- `BACKGROUND_JOBS_ENABLED` selects between BullMQ jobs and the no-op jobs port.
+  Set it to `false` to run without Redis. Expiry and email delivery still work:
+  the sweep sends due `order_emails` rows directly through the simulated mailer.
+  With BullMQ enabled, the sweep re-enqueues due rows and re-adds missing expiry
+  jobs instead of sending them itself.
+- `REDIS_URL` is only used when BullMQ is enabled. Producers fail fast when Redis
+  is down; outbox rows stay `pending` and are re-enqueued when Redis returns.
+  Shutdown is bounded even when Redis is unreachable.
+
+#### Simulated email
+
+Confirmation emails are written to the `order_emails` outbox in the same flow as
+the paid transition, then delivered by BullMQ or, when BullMQ is disabled, by
+the sweep. A notification-write failure never rolls back a successful payment;
+reconciliation repairs a missing outbox row for recently paid orders. The
+renderer is a pure function over the order snapshot.
+
+Delivery is simulated and **at-least-once**: a crash after sending but before
+marking a row `sent` can produce a duplicate. Transient failures stay `pending`
+with a retry time and are retried by the sweep even after BullMQ exhausts its
+attempts; only permanent failures become `failed`. A recipient address containing
+`permanent-failure` exercises the permanent-failure path without changing
+configuration.
+
+### Order configuration
+
+All order settings are optional and fall back to the defaults shown here. See
+`.env.sample` for the full list.
+
+| Variable                                   | Default | Purpose                                                    |
+| ------------------------------------------ | ------- | ---------------------------------------------------------- |
+| `ORDER_PAYMENT_TIMEOUT_MINUTES`            | `10`    | Minutes an order stays payable.                            |
+| `BACKGROUND_JOBS_ENABLED`                  | `true`  | Use BullMQ jobs; `false` runs without Redis.               |
+| `REDIS_URL`                                | —       | Redis connection for BullMQ.                               |
+| `ORDER_RECONCILIATION_ENABLED`             | `true`  | Run the database reconciliation sweep.                     |
+| `ORDER_RECONCILIATION_INTERVAL_MS`         | `30000` | Sweep interval.                                            |
+| `ORDER_RECONCILIATION_BATCH_SIZE`          | `100`   | Maximum orders expired per batch.                          |
+| `ORDER_CONFIRMATION_REPAIR_WINDOW_HOURS`   | `24`    | How far back the sweep repairs missing confirmations.      |
+| `ORDER_OUTBOX_BATCH_SIZE`                  | `100`   | Maximum outbox rows handled per sweep.                     |
+| `ORDER_EMAIL_MAX_ATTEMPTS`                 | `5`     | BullMQ attempts for a confirmation email.                  |
+| `ORDER_EMAIL_BACKOFF_MS`                   | `5000`  | Exponential backoff base for email retries.                |
+| `EMAIL_SIMULATION_FAILURE_RATE`            | `0`     | Fraction of simulated transient email failures (`0`–`1`).  |
+| `EMAIL_SIMULATION_PERMANENT_FAILURE_RATE`  | `0`     | Fraction of simulated permanent email failures (`0`–`1`).  |
+
+Order listing is not paginated yet. The sweep is idempotent and batched, but a
+production deployment should run it in a single dedicated worker (or take a
+lock) so multiple API instances do not duplicate the batch work.
+
 ## Database
 
 ```bash
@@ -87,6 +205,18 @@ $ npm run test:cov
 The e2e suite boots the full app without a database: seeding is disabled and
 the routes it exercises do not query Postgres, so no test database needs to be
 created.
+
+The order-transition integration tests run against a real Postgres database.
+They are skipped when `ORDERS_TEST_DATABASE_URL` is not set; point it at the
+development database and run the suite:
+
+```bash
+$ ORDERS_TEST_DATABASE_URL=postgresql://devuser:devpassword@localhost:5432/fena_db npm test
+```
+
+The integration spec applies pending migrations and removes the orders and
+customer it creates. On PowerShell, set the variable with
+`$env:ORDERS_TEST_DATABASE_URL = 'postgresql://...'` before `npm test`.
 
 ## Deployment
 

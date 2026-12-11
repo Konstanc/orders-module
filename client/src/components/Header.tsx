@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom'
 import type { Customer } from '../api/customers'
 import CountrySelector from './CountrySelector'
 import type { CountryCode } from '../lib/countries'
@@ -70,6 +71,12 @@ function Header({
 
           {customer ? (
             <div className="flex min-w-0 items-center gap-2 border-l border-gray-200 pl-3">
+              <Link
+                to="/orders"
+                className="shrink-0 rounded-sm px-1.5 py-1 text-xs font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-gray-900"
+              >
+                Orders
+              </Link>
               <div className="min-w-0 max-w-40 text-right sm:max-w-56">
                 <p className="truncate text-sm font-medium text-gray-900">
                   {customer.name}

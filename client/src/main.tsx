@@ -4,12 +4,19 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { BrowserRouter } from 'react-router-dom'
 import './index.css'
 import App from './App.tsx'
+import { OrdersApiError } from './api/orders'
 import { ProductsApiError } from './api/products'
 import { VatApiError } from './api/vat'
 
 /** API errors carry an HTTP status, so callers can tell retryable failures apart. */
-function isApiError(error: unknown): error is ProductsApiError | VatApiError {
-  return error instanceof ProductsApiError || error instanceof VatApiError
+function isApiError(
+  error: unknown,
+): error is ProductsApiError | VatApiError | OrdersApiError {
+  return (
+    error instanceof ProductsApiError ||
+    error instanceof VatApiError ||
+    error instanceof OrdersApiError
+  )
 }
 
 const queryClient = new QueryClient({

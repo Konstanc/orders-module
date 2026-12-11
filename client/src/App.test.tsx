@@ -1,13 +1,31 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
-import { loginCustomer, type Customer } from './api/customers'
+import {
+  CustomerLoginError,
+  loginCustomer,
+  type Customer,
+} from './api/customers'
+import {
+  createOrder,
+  fetchOrder,
+  fetchOrders,
+  fetchOrderStatus,
+  OrdersApiError,
+  requestRefund,
+  simulatePayment,
+  type Order,
+} from './api/orders'
 import { fetchProducts, type Product } from './api/products'
 import { fetchVatRates } from './api/vat'
 import { CART_STORAGE_KEY, storeCart, type CartItem } from './lib/cart'
+import {
+  CUSTOMER_EMAIL_STORAGE_KEY,
+  storeCustomerEmail,
+} from './lib/session'
 
 vi.mock('./api/products', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./api/products')>()
@@ -36,6 +54,20 @@ vi.mock('./api/vat', async (importOriginal) => {
   }
 })
 
+vi.mock('./api/orders', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./api/orders')>()
+
+  return {
+    ...actual,
+    createOrder: vi.fn(),
+    fetchOrder: vi.fn(),
+    fetchOrders: vi.fn(),
+    fetchOrderStatus: vi.fn(),
+    requestRefund: vi.fn(),
+    simulatePayment: vi.fn(),
+  }
+})
+
 const customer: Customer = {
   id: 'customer-1',
   name: 'Arthur Clarke',
@@ -47,7 +79,52 @@ const customer: Customer = {
   discountCoupons: [],
 }
 
-function renderApp() {
+const orderStatus = {
+  id: '9f1d7c1e-4f6a-4c2b-8a3d-1a2b3c4d5e01',
+  status: 'awaiting_payment',
+  paymentStatus: 'pending',
+  expiresAt: '2026-12-11T10:10:00.000Z',
+  paidAt: null,
+  refundedAt: null,
+  availableActions: { canPay: true, canRefund: false },
+} as const
+
+const directOrder: Order = {
+  id: '9f1d7c1e-4f6a-4c2b-8a3d-1a2b3c4d5e01',
+  status: 'awaiting_payment',
+  paymentStatus: 'pending',
+  deliveryCountry: 'GB',
+  currency: 'GBP',
+  items: [
+    {
+      productId: '1',
+      name: 'Aurora Smart Speaker',
+      category: 'electronics',
+      quantity: 1,
+      unitPriceMinor: 7_999,
+      lineSubtotalMinor: 7_999,
+      discountMinor: 0,
+      vatRatePercent: 20,
+      vatMinor: 1_600,
+      lineTotalMinor: 9_599,
+    },
+  ],
+  subtotalMinor: 7_999,
+  discountMinor: 0,
+  vatMinor: 1_600,
+  totalMinor: 9_599,
+  vatRatePercent: 20,
+  coupon: null,
+  createdAt: '2026-12-11T10:00:00.000Z',
+  updatedAt: '2026-12-11T10:00:00.000Z',
+  expiresAt: '2026-12-11T10:10:00.000Z',
+  paidAt: null,
+  refundedAt: null,
+  refundAmountMinor: null,
+  availableActions: { canPay: true, canRefund: false },
+}
+
+function renderApp(initialEntries: string[] = ['/products']) {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: { retry: false, gcTime: 0 },
@@ -56,7 +133,7 @@ function renderApp() {
 
   return render(
     <QueryClientProvider client={queryClient}>
-      <MemoryRouter initialEntries={['/products']}>
+      <MemoryRouter initialEntries={initialEntries}>
         <App />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -88,6 +165,12 @@ beforeEach(() => {
       { country: 'GB', ratePercent: 20 },
       { country: 'IE', ratePercent: 23 },
     ])
+  vi.mocked(createOrder).mockReset()
+  vi.mocked(fetchOrder).mockReset()
+  vi.mocked(fetchOrders).mockReset().mockResolvedValue([])
+  vi.mocked(fetchOrderStatus).mockReset().mockResolvedValue(orderStatus)
+  vi.mocked(requestRefund).mockReset()
+  vi.mocked(simulatePayment).mockReset()
 })
 
 describe('App sign in', () => {
@@ -166,6 +249,45 @@ describe('App shopping cart', () => {
     prices: { gbpMinor: 7999, eurMinor: 8999 },
     quantity: 1,
     maxQuantity: 10,
+  }
+  const gbCustomer: Customer = {
+    ...customer,
+    deliveryCountry: 'GB',
+    orderCurrency: 'GBP',
+  }
+  const placedOrder: Order = {
+    id: '9f1d7c1e-4f6a-4c2b-8a3d-1a2b3c4d5e01',
+    status: 'awaiting_payment',
+    paymentStatus: 'pending',
+    deliveryCountry: 'GB',
+    currency: 'GBP',
+    items: [
+      {
+        productId: '1',
+        name: 'Aurora Smart Speaker',
+        category: 'electronics',
+        quantity: 1,
+        unitPriceMinor: 7999,
+        lineSubtotalMinor: 7999,
+        discountMinor: 0,
+        vatRatePercent: 20,
+        vatMinor: 1600,
+        lineTotalMinor: 9599,
+      },
+    ],
+    subtotalMinor: 7999,
+    discountMinor: 0,
+    vatMinor: 1600,
+    totalMinor: 9599,
+    vatRatePercent: 20,
+    coupon: null,
+    createdAt: '2026-12-11T10:00:00.000Z',
+    updatedAt: '2026-12-11T10:00:00.000Z',
+    expiresAt: '2026-12-11T10:10:00.000Z',
+    paidAt: null,
+    refundedAt: null,
+    refundAmountMinor: null,
+    availableActions: { canPay: true, canRefund: false },
   }
 
   async function openCartForOrder(
@@ -508,6 +630,176 @@ describe('App shopping cart', () => {
     ).not.toBeInTheDocument()
   })
 
+  it('places the order, clears the cart and opens the created order', async () => {
+    const user = userEvent.setup()
+    vi.mocked(loginCustomer).mockResolvedValueOnce(gbCustomer)
+    vi.mocked(createOrder).mockResolvedValueOnce(placedOrder)
+    vi.mocked(fetchOrder).mockResolvedValue(placedOrder)
+    storeCart([cartItem])
+    renderApp()
+
+    await signIn(user, gbCustomer)
+    await openCartForOrder(user)
+
+    await waitFor(() =>
+      expect(createOrder).toHaveBeenCalledWith(gbCustomer.email, {
+        country: 'GB',
+        items: [{ productId: '1', quantity: 1 }],
+      }),
+    )
+
+    expect(
+      await screen.findByRole('heading', { name: '#9F1D7C1E' }),
+    ).toBeInTheDocument()
+    expect(screen.getByTestId('order-total')).toHaveTextContent('£95.99')
+    expect(
+      screen.queryByRole('dialog', { name: 'Shopping cart' }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Shopping cart, 0 items' }),
+    ).toBeInTheDocument()
+    expect(JSON.parse(localStorage.getItem(CART_STORAGE_KEY) ?? 'null')).toEqual(
+      [],
+    )
+  })
+
+  it('shows the server-priced order rather than the cart estimate', async () => {
+    const user = userEvent.setup()
+    const serverOrder: Order = {
+      ...placedOrder,
+      items: [
+        {
+          ...placedOrder.items[0],
+          unitPriceMinor: 5_000,
+          lineSubtotalMinor: 5_000,
+          vatMinor: 1_000,
+          lineTotalMinor: 6_000,
+        },
+      ],
+      subtotalMinor: 5_000,
+      vatMinor: 1_000,
+      totalMinor: 6_000,
+    }
+    vi.mocked(loginCustomer).mockResolvedValueOnce(gbCustomer)
+    vi.mocked(createOrder).mockResolvedValueOnce(serverOrder)
+    storeCart([cartItem])
+    renderApp()
+
+    await signIn(user, gbCustomer)
+    await openCartForOrder(user)
+
+    expect(await screen.findByTestId('order-total')).toHaveTextContent('£60.00')
+  })
+
+  it('excludes cart lines without a price in the delivery country', async () => {
+    const user = userEvent.setup()
+    vi.mocked(loginCustomer).mockResolvedValueOnce(gbCustomer)
+    vi.mocked(createOrder).mockResolvedValueOnce(placedOrder)
+    vi.mocked(fetchOrder).mockResolvedValue(placedOrder)
+    storeCart([
+      cartItem,
+      {
+        productId: '2',
+        name: 'Euro Only Lamp',
+        category: 'furniture',
+        prices: { gbpMinor: null, eurMinor: 8999 },
+        quantity: 2,
+        maxQuantity: 5,
+      },
+    ])
+    renderApp()
+
+    await signIn(user, gbCustomer)
+    await openCartForOrder(user, 3)
+
+    await waitFor(() =>
+      expect(createOrder).toHaveBeenCalledWith(gbCustomer.email, {
+        country: 'GB',
+        items: [{ productId: '1', quantity: 1 }],
+      }),
+    )
+  })
+
+  it('sends the applied coupon and lets the server price the order', async () => {
+    const user = userEvent.setup()
+    const couponCustomer: Customer = {
+      ...gbCustomer,
+      discountCoupons: [
+        { code: 'ALL25', discountPercentage: 25, category: null },
+      ],
+    }
+    vi.mocked(loginCustomer).mockResolvedValueOnce(couponCustomer)
+    vi.mocked(createOrder).mockResolvedValueOnce(placedOrder)
+    vi.mocked(fetchOrder).mockResolvedValue(placedOrder)
+    storeCart([cartItem])
+    renderApp()
+
+    await signIn(user, couponCustomer)
+    await user.click(
+      screen.getByRole('button', { name: 'Shopping cart, 1 item' }),
+    )
+    const cartDialog = screen.getByRole('dialog', { name: 'Shopping cart' })
+    await user.type(
+      within(cartDialog).getByLabelText('Discount coupon'),
+      'ALL25',
+    )
+    await user.click(
+      within(cartDialog).getByRole('button', { name: 'Place order' }),
+    )
+
+    await waitFor(() =>
+      expect(createOrder).toHaveBeenCalledWith(couponCustomer.email, {
+        country: 'GB',
+        items: [{ productId: '1', quantity: 1 }],
+        couponCode: 'ALL25',
+      }),
+    )
+  })
+
+  it('shows a server placement error in the cart', async () => {
+    const user = userEvent.setup()
+    vi.mocked(loginCustomer).mockResolvedValueOnce(gbCustomer)
+    vi.mocked(createOrder).mockRejectedValueOnce(
+      new OrdersApiError(400, 'Only 1 unit of Aurora Smart Speaker is available'),
+    )
+    storeCart([cartItem])
+    renderApp()
+
+    await signIn(user, gbCustomer)
+    await openCartForOrder(user)
+
+    expect(
+      await screen.findByRole('alert'),
+    ).toHaveTextContent('Only 1 unit of Aurora Smart Speaker is available')
+    expect(
+      screen.getByRole('dialog', { name: 'Shopping cart' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Shopping cart, 1 item' }),
+    ).toBeInTheDocument()
+  })
+
+  it('asks a customer to sign in again when the placement identity is rejected', async () => {
+    const user = userEvent.setup()
+    vi.mocked(loginCustomer).mockResolvedValueOnce(gbCustomer)
+    vi.mocked(createOrder).mockRejectedValueOnce(
+      new OrdersApiError(401, 'Unknown customer'),
+    )
+    storeCart([cartItem])
+    renderApp()
+
+    await signIn(user, gbCustomer)
+    await openCartForOrder(user)
+
+    const signInDialog = await screen.findByRole('dialog', { name: 'Sign in' })
+    expect(
+      within(signInDialog).getByText('Login to place the order'),
+    ).toBeInTheDocument()
+    expect(
+      screen.queryByRole('dialog', { name: 'Shopping cart' }),
+    ).not.toBeInTheDocument()
+  })
+
   it('falls back to an ex-VAT total when VAT rates fail to load', async () => {
     const user = userEvent.setup()
     vi.mocked(fetchVatRates).mockRejectedValue(new Error('VAT unavailable'))
@@ -686,5 +978,91 @@ describe('App shopping cart', () => {
     expect(JSON.parse(localStorage.getItem(CART_STORAGE_KEY) ?? 'null')).toEqual(
       [],
     )
+  })
+})
+
+describe('App orders and stored identity', () => {
+  it('restores the stored identity on startup', async () => {
+    storeCustomerEmail(customer.email)
+    renderApp()
+
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Restoring your session…',
+    )
+    expect(
+      screen.queryByRole('button', { name: 'Sign in' }),
+    ).not.toBeInTheDocument()
+
+    expect(await screen.findByText(customer.name)).toBeInTheDocument()
+    expect(loginCustomer).toHaveBeenCalledWith(customer.email)
+  })
+
+  it('clears a stored identity the API no longer recognises', async () => {
+    storeCustomerEmail(customer.email)
+    vi.mocked(loginCustomer).mockRejectedValueOnce(
+      new CustomerLoginError(401),
+    )
+    renderApp()
+
+    expect(
+      await screen.findByRole('button', { name: 'Sign in' }),
+    ).toBeInTheDocument()
+    expect(
+      localStorage.getItem(CUSTOMER_EMAIL_STORAGE_KEY),
+    ).toBeNull()
+  })
+
+  it('opens the orders page from the header and clears it on sign-out', async () => {
+    const user = userEvent.setup()
+    renderApp()
+
+    await signIn(user)
+
+    await user.click(screen.getByRole('link', { name: 'Orders' }))
+
+    expect(
+      await screen.findByText('You have not placed any orders yet.'),
+    ).toBeInTheDocument()
+    expect(fetchOrders).toHaveBeenCalledWith(customer.email, {
+      signal: expect.any(AbortSignal),
+    })
+    expect(localStorage.getItem(CUSTOMER_EMAIL_STORAGE_KEY)).toBe(
+      customer.email,
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Sign out' }))
+
+    expect(
+      localStorage.getItem(CUSTOMER_EMAIL_STORAGE_KEY),
+    ).toBeNull()
+  })
+
+  it('keeps the requested order route after signing in', async () => {
+    const user = userEvent.setup()
+    const initialEntries = [`/orders/${directOrder.id}`]
+    vi.mocked(fetchOrder).mockResolvedValue(directOrder)
+    renderApp(initialEntries)
+
+    expect(
+      screen.getByText('Sign in to view this order.'),
+    ).toBeInTheDocument()
+
+    await user.click(
+      within(screen.getByRole('main')).getByRole('button', {
+        name: 'Sign in',
+      }),
+    )
+    const dialog = screen.getByRole('dialog', { name: 'Sign in' })
+    await user.type(within(dialog).getByLabelText('Email'), customer.email)
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Sign in' }),
+    )
+
+    expect(
+      await screen.findByRole('heading', { name: '#9F1D7C1E' }),
+    ).toBeInTheDocument()
+    expect(fetchOrder).toHaveBeenCalledWith(customer.email, directOrder.id, {
+      signal: expect.any(AbortSignal),
+    })
   })
 })

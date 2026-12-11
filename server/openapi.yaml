@@ -5,7 +5,28 @@ info:
   description: |
     REST API for the orders module. It exposes the product catalogue together
     with current prices from the price list, the VAT rates used for pricing,
-    and a demo customer sign-in.
+    a demo customer sign-in, and the customer's orders, simulated payments,
+    and refunds.
+
+    ## Demo identity
+
+    Order routes identify the customer with the `X-Customer-Email` header:
+
+    ```http
+    X-Customer-Email: frank.herbert@dune.com
+    ```
+
+    This is **not authentication**. There is no password, token, or session:
+    anyone who knows a seeded email can act as that customer. The header exists
+    only so the demo has an identity to attach orders to. Do not reuse this
+    pattern in a real application.
+
+    ## Pricing
+
+    Prices are calculated on the server from product IDs, quantities, the
+    delivery country, and an optional coupon code. Clients never send prices.
+    All monetary amounts are integers in minor currency units (pence for GBP,
+    cents for EUR).
   version: 1.0.0
   license:
     name: UNLICENSED
@@ -23,6 +44,12 @@ tags:
     description: Demo customer sign-in
   - name: VAT
     description: VAT rates per delivery country
+  - name: Orders
+    description: Place and read the customer's orders
+  - name: Payments
+    description: Simulate payment outcomes for awaiting orders
+  - name: Refunds
+    description: Request full refunds for paid orders
 
 paths:
   /products:
@@ -191,7 +218,493 @@ paths:
                 message: No customer found with that email
                 error: Unauthorized
 
+  /orders:
+    post:
+      operationId: placeOrder
+      summary: Place an order
+      description: |
+        Creates an order for the customer identified by `X-Customer-Email`.
+
+        The server validates the products, quantities, stock, and coupon, then
+        calculates every price itself. The client sends only product IDs,
+        quantities, the delivery country, and an optional coupon code.
+
+        The order starts in `awaiting_payment` / `pending` and expires after the
+        configured payment window (`ORDER_PAYMENT_TIMEOUT_MINUTES`, default 10
+        minutes). Placement is **not idempotent**: a retried request can create
+        a second order.
+      tags:
+        - Orders
+      parameters:
+        - $ref: '#/components/parameters/CustomerEmailHeader'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateOrderRequest'
+            examples:
+              furnitureWithCoupon:
+                summary: Two chairs with the ALL25 coupon
+                value:
+                  country: GB
+                  items:
+                    - productId: 9f1d7c1e-4f6a-4c2b-8a3d-1a2b3c4d5e01
+                      quantity: 2
+                  couponCode: ALL25
+              sofaWithoutCoupon:
+                summary: One sofa delivered to Ireland
+                value:
+                  country: IE
+                  items:
+                    - productId: 9f1d7c1e-4f6a-4c2b-8a3d-1a2b3c4d5e03
+                      quantity: 1
+      responses:
+        '201':
+          description: The order was placed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+              examples:
+                awaitingPayment:
+                  summary: Order awaiting simulated payment
+                  value:
+                    id: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+                    status: awaiting_payment
+                    paymentStatus: pending
+                    deliveryCountry: GB
+                    currency: GBP
+                    items:
+                      - productId: 9f1d7c1e-4f6a-4c2b-8a3d-1a2b3c4d5e01
+                        name: Emperor's Chair
+                        category: furniture
+                        quantity: 2
+                        unitPriceMinor: 12500
+                        lineSubtotalMinor: 25000
+                        discountMinor: 6250
+                        vatRatePercent: 20
+                        vatMinor: 3750
+                        lineTotalMinor: 22500
+                    subtotalMinor: 25000
+                    discountMinor: 6250
+                    vatMinor: 3750
+                    totalMinor: 22500
+                    vatRatePercent: 20
+                    coupon:
+                      code: ALL25
+                      discountPercentage: 25
+                    createdAt: '2026-05-14T10:15:30.000Z'
+                    updatedAt: '2026-05-14T10:15:30.000Z'
+                    expiresAt: '2026-05-14T10:25:30.000Z'
+                    paidAt: null
+                    refundedAt: null
+                    refundAmountMinor: null
+                    availableActions:
+                      canPay: true
+                      canRefund: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    get:
+      operationId: listOrders
+      summary: List the customer's orders
+      description: |
+        Returns every order belonging to the customer, newest first. The list is
+        not paginated yet.
+      tags:
+        - Orders
+      parameters:
+        - $ref: '#/components/parameters/CustomerEmailHeader'
+      responses:
+        '200':
+          description: The customer's orders.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/OrderSummary'
+              example:
+                - id: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+                  status: confirmed
+                  paymentStatus: paid
+                  deliveryCountry: GB
+                  currency: GBP
+                  unitCount: 2
+                  totalMinor: 22500
+                  createdAt: '2026-05-14T10:15:30.000Z'
+                  expiresAt: '2026-05-14T10:25:30.000Z'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /orders/{orderId}:
+    get:
+      operationId: getOrder
+      summary: Get full order details
+      description: |
+        Returns the full order snapshot, including item snapshots, coupon, VAT,
+        totals, timeline, and the server-authoritative `availableActions` flags.
+
+        An invalid UUID in the path behaves like an unknown order and returns
+        `404`.
+      tags:
+        - Orders
+      parameters:
+        - $ref: '#/components/parameters/CustomerEmailHeader'
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: The order.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+              examples:
+                paidOrder:
+                  summary: A paid order
+                  value:
+                    id: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+                    status: confirmed
+                    paymentStatus: paid
+                    deliveryCountry: GB
+                    currency: GBP
+                    items:
+                      - productId: 9f1d7c1e-4f6a-4c2b-8a3d-1a2b3c4d5e01
+                        name: Emperor's Chair
+                        category: furniture
+                        quantity: 2
+                        unitPriceMinor: 12500
+                        lineSubtotalMinor: 25000
+                        discountMinor: 6250
+                        vatRatePercent: 20
+                        vatMinor: 3750
+                        lineTotalMinor: 22500
+                    subtotalMinor: 25000
+                    discountMinor: 6250
+                    vatMinor: 3750
+                    totalMinor: 22500
+                    vatRatePercent: 20
+                    coupon:
+                      code: ALL25
+                      discountPercentage: 25
+                    createdAt: '2026-05-14T10:15:30.000Z'
+                    updatedAt: '2026-05-14T10:16:12.000Z'
+                    expiresAt: '2026-05-14T10:25:30.000Z'
+                    paidAt: '2026-05-14T10:16:12.000Z'
+                    refundedAt: null
+                    refundAmountMinor: null
+                    availableActions:
+                      canPay: false
+                      canRefund: true
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /orders/{orderId}/status:
+    get:
+      operationId: getOrderStatus
+      summary: Get lightweight order status
+      description: |
+        Returns only the status fields and `availableActions`. Useful for polling
+        while an order is awaiting payment.
+      tags:
+        - Orders
+      parameters:
+        - $ref: '#/components/parameters/CustomerEmailHeader'
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: The order status.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderStatusResponse'
+              example:
+                id: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+                status: awaiting_payment
+                paymentStatus: failed
+                expiresAt: '2026-05-14T10:25:30.000Z'
+                paidAt: null
+                refundedAt: null
+                availableActions:
+                  canPay: true
+                  canRefund: false
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /orders/{orderId}/payments/simulate:
+    post:
+      operationId: simulatePayment
+      summary: Simulate a payment outcome
+      description: |
+        Simulates a payment for an order that is still awaiting payment. The
+        outcome is either `success` or `failure`.
+
+        - **success** confirms the order (`confirmed` / `paid`), records
+          `paidAt`, and queues a simulated confirmation email.
+        - **failure** keeps the order awaiting payment, marks the payment
+          `failed`, and lets the customer retry until the deadline.
+
+        Simulating success on an already-paid order is idempotent and returns
+        `200`. Paying or failing an expired or refunded order, or paying after
+        the deadline, returns `409`. If the deadline has passed, the order is
+        also transitioned to `expired` / `expired`.
+      tags:
+        - Payments
+      parameters:
+        - $ref: '#/components/parameters/CustomerEmailHeader'
+        - $ref: '#/components/parameters/OrderId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SimulatePaymentRequest'
+            examples:
+              success:
+                summary: Simulate a successful payment
+                value:
+                  outcome: success
+              failure:
+                summary: Simulate a failed payment
+                value:
+                  outcome: failure
+      responses:
+        '200':
+          description: The updated order.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+              examples:
+                success:
+                  summary: Successful simulated payment
+                  value:
+                    id: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+                    status: confirmed
+                    paymentStatus: paid
+                    deliveryCountry: GB
+                    currency: GBP
+                    items:
+                      - productId: 9f1d7c1e-4f6a-4c2b-8a3d-1a2b3c4d5e01
+                        name: Emperor's Chair
+                        category: furniture
+                        quantity: 2
+                        unitPriceMinor: 12500
+                        lineSubtotalMinor: 25000
+                        discountMinor: 6250
+                        vatRatePercent: 20
+                        vatMinor: 3750
+                        lineTotalMinor: 22500
+                    subtotalMinor: 25000
+                    discountMinor: 6250
+                    vatMinor: 3750
+                    totalMinor: 22500
+                    vatRatePercent: 20
+                    coupon:
+                      code: ALL25
+                      discountPercentage: 25
+                    createdAt: '2026-05-14T10:15:30.000Z'
+                    updatedAt: '2026-05-14T10:16:12.000Z'
+                    expiresAt: '2026-05-14T10:25:30.000Z'
+                    paidAt: '2026-05-14T10:16:12.000Z'
+                    refundedAt: null
+                    refundAmountMinor: null
+                    availableActions:
+                      canPay: false
+                      canRefund: true
+                failure:
+                  summary: Failed simulated payment (retryable)
+                  value:
+                    id: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+                    status: awaiting_payment
+                    paymentStatus: failed
+                    deliveryCountry: GB
+                    currency: GBP
+                    items:
+                      - productId: 9f1d7c1e-4f6a-4c2b-8a3d-1a2b3c4d5e01
+                        name: Emperor's Chair
+                        category: furniture
+                        quantity: 2
+                        unitPriceMinor: 12500
+                        lineSubtotalMinor: 25000
+                        discountMinor: 6250
+                        vatRatePercent: 20
+                        vatMinor: 3750
+                        lineTotalMinor: 22500
+                    subtotalMinor: 25000
+                    discountMinor: 6250
+                    vatMinor: 3750
+                    totalMinor: 22500
+                    vatRatePercent: 20
+                    coupon:
+                      code: ALL25
+                      discountPercentage: 25
+                    createdAt: '2026-05-14T10:15:30.000Z'
+                    updatedAt: '2026-05-14T10:16:12.000Z'
+                    expiresAt: '2026-05-14T10:25:30.000Z'
+                    paidAt: null
+                    refundedAt: null
+                    refundAmountMinor: null
+                    availableActions:
+                      canPay: true
+                      canRefund: false
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /orders/{orderId}/refunds:
+    post:
+      operationId: requestRefund
+      summary: Request a full refund
+      description: |
+        Refunds the full order total. Only paid orders can be refunded; the
+        amount is always `totalMinor`.
+
+        Refunding an already-refunded order is idempotent and returns `200`.
+        Refunding an unpaid, expired, or failed order returns `409`.
+      tags:
+        - Refunds
+      parameters:
+        - $ref: '#/components/parameters/CustomerEmailHeader'
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: The refunded order.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+              example:
+                id: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+                status: refunded
+                paymentStatus: refunded
+                deliveryCountry: GB
+                currency: GBP
+                items:
+                  - productId: 9f1d7c1e-4f6a-4c2b-8a3d-1a2b3c4d5e01
+                    name: Emperor's Chair
+                    category: furniture
+                    quantity: 2
+                    unitPriceMinor: 12500
+                    lineSubtotalMinor: 25000
+                    discountMinor: 6250
+                    vatRatePercent: 20
+                    vatMinor: 3750
+                    lineTotalMinor: 22500
+                subtotalMinor: 25000
+                discountMinor: 6250
+                vatMinor: 3750
+                totalMinor: 22500
+                vatRatePercent: 20
+                coupon:
+                  code: ALL25
+                  discountPercentage: 25
+                createdAt: '2026-05-14T10:15:30.000Z'
+                updatedAt: '2026-05-14T10:20:00.000Z'
+                expiresAt: '2026-05-14T10:25:30.000Z'
+                paidAt: '2026-05-14T10:16:12.000Z'
+                refundedAt: '2026-05-14T10:20:00.000Z'
+                refundAmountMinor: 22500
+                availableActions:
+                  canPay: false
+                  canRefund: false
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
 components:
+  parameters:
+    CustomerEmailHeader:
+      name: X-Customer-Email
+      in: header
+      required: true
+      description: |
+        Demo-only customer identity. This is not authentication: there is no
+        password, token, or session. Missing, empty, or unknown emails return
+        `401`.
+      schema:
+        type: string
+        format: email
+      example: frank.herbert@dune.com
+
+    OrderId:
+      name: orderId
+      in: path
+      required: true
+      description: |
+        Order identifier. An invalid UUID returns `404` rather than `400`, the
+        same as an unknown order.
+      schema:
+        type: string
+        format: uuid
+      example: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+
+  responses:
+    BadRequest:
+      description: |
+        Invalid request body or order input, such as duplicate product IDs, an
+        unknown or unavailable product, a missing price in the selected
+        currency, a quantity outside `1..99` or above stock, or an invalid,
+        inapplicable, or no-op coupon.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            statusCode: 400
+            message: Coupon produces no discount for this order
+            error: Bad Request
+
+    Unauthorized:
+      description: The `X-Customer-Email` header is missing, empty, or unknown.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            statusCode: 401
+            message: X-Customer-Email header is required
+            error: Unauthorized
+
+    NotFound:
+      description: The order does not exist or belongs to another customer.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            statusCode: 404
+            message: Order not found
+            error: Not Found
+
+    Conflict:
+      description: |
+        The requested transition is not allowed in the order's current state,
+        for example paying an expired or refunded order, or refunding an unpaid
+        order.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            statusCode: 409
+            message: Order has expired
+            error: Conflict
+
   schemas:
     ProductPrices:
       type: object
@@ -361,6 +874,395 @@ components:
       required:
         - country
         - ratePercent
+
+    OrderStatus:
+      type: string
+      description: |
+        Order lifecycle status. `awaiting_payment` orders may still be paid
+        until `expiresAt`; `confirmed` orders are paid; `expired` and
+        `refunded` orders are terminal.
+      enum:
+        - awaiting_payment
+        - confirmed
+        - expired
+        - refunded
+
+    PaymentStatus:
+      type: string
+      description: Payment lifecycle status, kept consistent with the order status.
+      enum:
+        - pending
+        - failed
+        - paid
+        - expired
+        - refunded
+
+    OrderActions:
+      type: object
+      description: |
+        Server-authoritative actions available at response time. The flags are
+        computed with the same database clock as the transition checks, so the
+        client must not infer them from `status` alone.
+      properties:
+        canPay:
+          type: boolean
+          description: |
+            True while the order is `awaiting_payment`, payment is `pending` or
+            `failed`, and the payment deadline has not passed.
+          example: true
+        canRefund:
+          type: boolean
+          description: True only while the order is `confirmed` / `paid`.
+          example: false
+      required:
+        - canPay
+        - canRefund
+
+    OrderCoupon:
+      type: object
+      nullable: true
+      description: |
+        Coupon snapshot applied at placement, or `null` when the order has no
+        coupon.
+      properties:
+        code:
+          type: string
+          description: Canonical coupon code stored by the server.
+          example: ALL25
+        discountPercentage:
+          type: number
+          minimum: 0
+          maximum: 100
+          description: Percentage taken off eligible lines.
+          example: 25
+      required:
+        - code
+        - discountPercentage
+
+    OrderItem:
+      type: object
+      description: |
+        Historic snapshot of an ordered product line. Names, categories, and
+        prices remain available even if the product is later changed or deleted.
+      properties:
+        productId:
+          type: string
+          format: uuid
+          nullable: true
+          description: |
+            Product identifier at placement, or `null` after the product is
+            deleted. The snapshot fields are unaffected.
+          example: 9f1d7c1e-4f6a-4c2b-8a3d-1a2b3c4d5e01
+        name:
+          type: string
+          description: Product name at placement.
+          example: Emperor's Chair
+        category:
+          type: string
+          nullable: true
+          enum:
+            - furniture
+            - electronics
+          description: Product category at placement, or `null` if it had none.
+          example: furniture
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 99
+          example: 2
+        unitPriceMinor:
+          type: integer
+          minimum: 0
+          description: Unit price in minor currency units.
+          example: 12500
+        lineSubtotalMinor:
+          type: integer
+          minimum: 0
+          description: Unit price multiplied by quantity, before discount and VAT.
+          example: 25000
+        discountMinor:
+          type: integer
+          minimum: 0
+          description: Discount applied to this line, in minor currency units.
+          example: 6250
+        vatRatePercent:
+          type: number
+          minimum: 0
+          maximum: 100
+          description: VAT rate snapshot for the delivery country.
+          example: 20
+        vatMinor:
+          type: integer
+          minimum: 0
+          description: VAT applied after the line discount.
+          example: 3750
+        lineTotalMinor:
+          type: integer
+          minimum: 0
+          description: Line subtotal minus discount plus VAT.
+          example: 22500
+      required:
+        - productId
+        - name
+        - category
+        - quantity
+        - unitPriceMinor
+        - lineSubtotalMinor
+        - discountMinor
+        - vatRatePercent
+        - vatMinor
+        - lineTotalMinor
+
+    Order:
+      type: object
+      description: Full order snapshot returned by placement, detail, and action routes.
+      properties:
+        id:
+          type: string
+          format: uuid
+          example: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        paymentStatus:
+          $ref: '#/components/schemas/PaymentStatus'
+        deliveryCountry:
+          type: string
+          enum:
+            - GB
+            - IE
+          description: Delivery country chosen at placement.
+          example: GB
+        currency:
+          type: string
+          enum:
+            - GBP
+            - EUR
+          description: Currency derived from the delivery country.
+          example: GBP
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrderItem'
+        subtotalMinor:
+          type: integer
+          minimum: 0
+          description: Sum of line subtotals before discount and VAT.
+          example: 25000
+        discountMinor:
+          type: integer
+          minimum: 0
+          description: Total coupon discount across all lines.
+          example: 6250
+        vatMinor:
+          type: integer
+          minimum: 0
+          description: Total VAT across all lines, after per-line discounts.
+          example: 3750
+        totalMinor:
+          type: integer
+          minimum: 0
+          description: Subtotal minus discount plus VAT.
+          example: 22500
+        vatRatePercent:
+          type: number
+          minimum: 0
+          maximum: 100
+          description: VAT rate snapshot for the delivery country.
+          example: 20
+        coupon:
+          $ref: '#/components/schemas/OrderCoupon'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+          description: Payment deadline, computed with the database clock.
+        paidAt:
+          type: string
+          format: date-time
+          nullable: true
+        refundedAt:
+          type: string
+          format: date-time
+          nullable: true
+        refundAmountMinor:
+          type: integer
+          nullable: true
+          minimum: 0
+          description: Full refund amount, or `null` while the order is not refunded.
+          example: null
+        availableActions:
+          $ref: '#/components/schemas/OrderActions'
+      required:
+        - id
+        - status
+        - paymentStatus
+        - deliveryCountry
+        - currency
+        - items
+        - subtotalMinor
+        - discountMinor
+        - vatMinor
+        - totalMinor
+        - vatRatePercent
+        - coupon
+        - createdAt
+        - updatedAt
+        - expiresAt
+        - paidAt
+        - refundedAt
+        - refundAmountMinor
+        - availableActions
+
+    OrderSummary:
+      type: object
+      description: Condensed order used by the order-history list.
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        paymentStatus:
+          $ref: '#/components/schemas/PaymentStatus'
+        deliveryCountry:
+          type: string
+          enum:
+            - GB
+            - IE
+        currency:
+          type: string
+          enum:
+            - GBP
+            - EUR
+        unitCount:
+          type: integer
+          minimum: 0
+          description: Total units in the order (sum of quantities), not the number of lines.
+          example: 2
+        totalMinor:
+          type: integer
+          minimum: 0
+          example: 22500
+        createdAt:
+          type: string
+          format: date-time
+        expiresAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - status
+        - paymentStatus
+        - deliveryCountry
+        - currency
+        - unitCount
+        - totalMinor
+        - createdAt
+        - expiresAt
+
+    OrderStatusResponse:
+      type: object
+      description: Lightweight status payload for polling.
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/OrderStatus'
+        paymentStatus:
+          $ref: '#/components/schemas/PaymentStatus'
+        expiresAt:
+          type: string
+          format: date-time
+        paidAt:
+          type: string
+          format: date-time
+          nullable: true
+        refundedAt:
+          type: string
+          format: date-time
+          nullable: true
+        availableActions:
+          $ref: '#/components/schemas/OrderActions'
+      required:
+        - id
+        - status
+        - paymentStatus
+        - expiresAt
+        - paidAt
+        - refundedAt
+        - availableActions
+
+    CreateOrderItem:
+      type: object
+      properties:
+        productId:
+          type: string
+          format: uuid
+          description: Product to order.
+          example: 9f1d7c1e-4f6a-4c2b-8a3d-1a2b3c4d5e01
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 99
+          example: 2
+      required:
+        - productId
+        - quantity
+
+    CreateOrderRequest:
+      type: object
+      description: |
+        Order placement body. The customer is identified by the
+        `X-Customer-Email` header; there is deliberately no `customerEmail`
+        field. Prices, currency, VAT, and totals are calculated by the server.
+      properties:
+        country:
+          type: string
+          enum:
+            - GB
+            - IE
+          description: Delivery country. It determines the order currency and VAT rate.
+          example: GB
+        items:
+          type: array
+          minItems: 1
+          description: Products to order. Product IDs must not repeat.
+          items:
+            $ref: '#/components/schemas/CreateOrderItem'
+        couponCode:
+          type: string
+          minLength: 1
+          description: |
+            Optional coupon code belonging to the customer. Matching is
+            case-insensitive; the canonical database code is stored on the
+            order. The coupon must apply to at least one line and produce a
+            positive discount.
+          example: ALL25
+      required:
+        - country
+        - items
+
+    SimulatePaymentRequest:
+      type: object
+      description: |
+        Simulated payment outcome. A failure keeps the order open for retry; a
+        success confirms it. This is a demo only and never contacts a payment
+        provider.
+      properties:
+        outcome:
+          type: string
+          enum:
+            - success
+            - failure
+          example: success
+      required:
+        - outcome
 
     Error:
       type: object
