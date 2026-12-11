@@ -64,7 +64,7 @@ Server details are in [`server/README.md`](server/README.md) and client details 
 - Background jobs and processing emails may need additional refactoring.
 - Expiry and confirmation email implemented via database reconciliation sweep.
 - Redis/BullMQ added for optional optimization: set `BACKGROUND_JOBS_ENABLED=false` to run without Redis, the sweep still expires orders and sends due emails directly.
-- `completedOrdersCount` and `abandonedOrdersCount` on customers are not updated. We have this info in other DB table. Consider deprecating this field.
+- `completedOrdersCount` and `abandonedOrdersCount` on customers are not updated. We have this info in other DB table. Consider deprecating these fields.
 
 ## Implementation limitations
 
@@ -91,7 +91,7 @@ Server details are in [`server/README.md`](server/README.md) and client details 
 
 ## AI use
 
-- AI was used to add code in small steps with manual review describing each step in detail. Like what every API point should look like and do, what small changes should be done UI and like so.
+- AI was used to add code in small steps with manual review describing each step in detail. Like what every API point should look like and do, what small changes should be done to UI and like so.
 - For each small step AI is used for additional code review.
 - For larger chunks of work Implementation Plans were created before working with AI.
 
